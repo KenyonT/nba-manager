@@ -4,17 +4,21 @@ version = "0.1.0"
 description = "Simulador de gerência (GM) de basquete no estilo NBA, em Python"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["flask>=3.0"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
 
 [project.scripts]
 nba-manager = "nba_manager.cli:main"
+nba-manager-web = "nba_manager.web.app:main"
 
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["nba_manager"]
+packages = ["nba_manager", "nba_manager.web"]
+
+[tool.setuptools.package-data]
+"nba_manager.web" = ["static/*"]

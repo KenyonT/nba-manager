@@ -8,6 +8,19 @@ e do draft, temporada após temporada.
 
 ## Como jogar
 
+### 🌐 No navegador (site)
+
+```bash
+pip install flask
+python3 -m nba_manager.web            # abre em http://127.0.0.1:5000
+```
+
+O site tem painel do time, elenco com escolha de titulares, jogos com box score,
+classificação, líderes, mercado de agentes livres, central de trocas e chave dos playoffs.
+O jogo é salvo automaticamente em `save.pkl` (use `--save outro.pkl` para mudar).
+
+### 💻 No terminal
+
 ```bash
 python3 -m nba_manager                 # nova liga, escolhe o time
 python3 -m nba_manager --team BOS      # já começa com o Boston
@@ -43,13 +56,16 @@ nba_manager/
   engine.py     # simulação de partidas
   league.py     # calendário, classificação, playoffs, mercado, offseason
   cli.py        # interface de terminal
+  web/
+    app.py      # servidor Flask + API JSON
+    static/     # página (HTML, CSS, JS)
 tests/          # pytest
 ```
 
 ## Testes
 
 ```bash
-pip install pytest
+pip install pytest flask
 python3 -m pytest
 ```
 
@@ -59,4 +75,4 @@ python3 -m pytest
 - Táticas (ritmo, foco em 3 pontos, defesa em zona) e minutos manuais
 - Química, moral e negociação de contratos
 - Prêmios (MVP, Calouro do Ano) e histórico de temporadas
-- Interface web
+- Deploy do site online e várias ligas/usuários

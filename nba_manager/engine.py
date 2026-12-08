@@ -23,6 +23,7 @@ class GameResult:
     home_score: int
     away_score: int
     overtimes: int = 0
+    playoff: bool = False
     box: Dict[str, Dict[int, Dict[str, float]]] = field(default_factory=dict)
     names: Dict[int, str] = field(default_factory=dict)
 

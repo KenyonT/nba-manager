@@ -191,7 +191,9 @@ class League:
                 s.wins_high += 1
             else:
                 s.wins_low += 1
+            res.playoff = True
             out.append(res)
+        self.results.extend(out)
         if all(s.done for s in current):
             winners = [s.winner for s in current]
             if len(winners) == 1:

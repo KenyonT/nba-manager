@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NBA Manager</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Tela de novo jogo -->
+  <section id="setup" class="setup hidden">
+    <div class="setup-card">
+      <h1><span class="ball">🏀</span> NBA Manager</h1>
+      <p class="muted">Escolha sua franquia e assuma o cargo de General Manager.</p>
+      <div class="conf-pick" id="franchise-list"></div>
+      <div class="setup-actions">
+        <label>Semente (opcional) <input id="seed" type="number" placeholder="aleatória"></label>
+        <button id="start-btn" class="btn primary" disabled>Começar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Jogo -->
+  <div id="game" class="layout hidden">
+    <aside class="sidebar">
+      <div class="brand">🏀 <b>NBA</b> Manager</div>
+      <div class="my-team" id="my-team"></div>
+      <nav id="nav">
+        <a data-view="dashboard" class="active">Painel</a>
+        <a data-view="roster">Elenco</a>
+        <a data-view="games">Jogos</a>
+        <a data-view="standings">Classificação</a>
+        <a data-view="leaders">Líderes</a>
+        <a data-view="market">Mercado</a>
+        <a data-view="trade">Trocas</a>
+        <a data-view="playoffs">Playoffs</a>
+      </nav>
+      <button class="btn ghost small" id="new-game-btn">Novo jogo</button>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div id="phase-info"></div>
+        <div class="sim-buttons" id="sim-buttons">
+          <button class="btn" data-sim="day">Simular dia</button>
+          <button class="btn" data-sim="week">Simular semana</button>
+          <button class="btn primary" data-sim="phase" id="sim-phase">Até o fim</button>
+          <button class="btn primary hidden" id="advance-btn">Próxima temporada ▶</button>
+        </div>
+      </header>
+      <div id="view" class="view"></div>
+    </main>
+  </div>
+
+  <div id="modal" class="modal hidden"><div class="modal-card"><button class="close" id="modal-close">×</button><div id="modal-body"></div></div></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
