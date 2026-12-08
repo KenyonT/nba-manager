@@ -48,7 +48,7 @@ def test_player_page(client):
     d = client.get(f"/api/player/{pid}").get_json()
     assert d["name"] == roster[0]["name"]
     assert d["bio"].get("height")
-    assert any(s["source"] == "real" for s in d["seasons"])
-    assert any(s.get("current") for s in d["seasons"])
+    assert any(s["source"] == "real" for s in d["regular"])
+    assert any(s.get("current") for s in d["regular"])
     assert len(d["gamelog"]) == 7
     assert client.get("/api/player/999999").status_code == 404

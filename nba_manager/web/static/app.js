@@ -443,15 +443,31 @@ const VIEWS = {
 };
 
 // ------------------------------------------------------------------ página do jogador
+// Estrutura inspirada nas páginas de jogador do Basketball-Reference.
 const POS_NAMES = { PG: "Armador", SG: "Ala-armador", SF: "Ala", PF: "Ala-pivô", C: "Pivô" };
 const RATING_LABELS = [["three", "Arremesso de 3"], ["mid", "Média distância"], ["inside", "Garrafão"],
   ["passing", "Passe"], ["rebounding", "Rebote"], ["defense", "Defesa"], ["athleticism", "Físico"]];
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const STAT_NAMES = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", stl: "Roubos", blk: "Tocos" };
+const AWARD_PT = {
+  "MVP": "MVP", "Finals MVP": "MVP das Finais", "Defensive Player of the Year": "Defensor do Ano",
+  "Rookie of the Year": "Calouro do Ano", "Sixth Man of the Year": "Sexto Homem do Ano",
+  "Most Improved Player": "Jogador que Mais Evoluiu", "All-NBA 1st Team": "All-NBA 1º Time",
+  "All-NBA 2nd Team": "All-NBA 2º Time", "All-NBA 3rd Team": "All-NBA 3º Time",
+  "All-Defensive 1st Team": "All-Defensive 1º Time", "All-Defensive 2nd Team": "All-Defensive 2º Time",
+  "All-Rookie 1st Team": "All-Rookie 1º Time", "All-Rookie 2nd Team": "All-Rookie 2º Time",
+  "All-Star MVP": "MVP do All-Star", "Clutch Player of the Year": "Jogador Decisivo do Ano",
+  "NBA Cup All-Tournament Team": "Seleção da NBA Cup", "NBA Cup MVP": "MVP da NBA Cup",
+  "NBA Eastern Conference Finals MVP": "MVP das Finais do Leste", "NBA Western Conference Finals MVP": "MVP das Finais do Oeste",
+  "Twyman-Stokes Teammate of the Year Award": "Companheiro do Ano (Twyman-Stokes)",
+};
+const PACE_EST = 99; // posses por 48 min usadas para estimar "por 100 posses" das temporadas reais
 
 const div0 = (a, b) => (b ? a / b : null);
 const f1 = (v) => (v == null || Number.isNaN(v) ? "" : v.toFixed(1));
 const f0 = (v) => (v == null || Number.isNaN(v) ? "" : Math.round(v).toString());
 const p3 = (v) => (v == null || Number.isNaN(v) ? "" : v.toFixed(3).replace(/^0/, ""));
+const sgn = (v) => (v == null || Number.isNaN(v) ? "" : (v > 0 ? "+" : "") + v.toFixed(1));
 
 function heightCm(disp) {
   const m = /(\d+)'\s*(\d+)/.exec(disp || "");
@@ -468,65 +484,68 @@ function ageAt(born, isoDate) {
   if (d.getMonth() < b.getMonth() || (d.getMonth() === b.getMonth() && d.getDate() < b.getDate())) a--;
   return a;
 }
-// idade na temporada, como no Basketball-Reference: idade em 1º de fevereiro do ano em que ela termina
+// idade na temporada: idade em 1º de fevereiro do ano em que ela termina
 const seasonAge = (born, season) => ageAt(born, `${Number(season.slice(0, 4)) + 1}-02-01`);
+const awardName = (a) => AWARD_PT[a] || a;
 
-// junta várias linhas (médias por jogo) numa só, ponderando pelos jogos
+// junta linhas (médias por jogo) ponderando pelos jogos; "gs" é total de jogos como titular
 function aggregate(rows) {
-  const keys = ["gs", "min", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "orb", "drb", "reb", "ast", "stl", "blk", "tov", "pf", "pts"];
+  const keys = ["min", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "orb", "drb", "reb", "ast", "stl", "blk", "tov", "pf", "pts", "pm", "poss"];
   const gp = rows.reduce((a, r) => a + r.gp, 0);
-  const out = { gp };
+  const out = { gp, gs: rows.every((r) => r.gs != null) ? rows.reduce((a, r) => a + r.gs, 0) : null };
   for (const k of keys) {
-    const has = rows.every((r) => r[k] != null);
-    out[k] = has && gp ? rows.reduce((a, r) => a + r[k] * r.gp, 0) / gp : null;
+    out[k] = gp && rows.every((r) => r[k] != null) ? rows.reduce((a, r) => a + r[k] * r.gp, 0) / gp : null;
   }
-  out.gsTotal = rows.every((r) => r.gs != null) ? rows.reduce((a, r) => a + (r.gsTotal ?? r.gs), 0) : null;
   return out;
 }
-
-// linhas que contam para a carreira: TOT no lugar das linhas por time de uma mesma temporada
+// linhas que contam na carreira: a linha TOT substitui as linhas por time de uma mesma temporada
 function careerRows(rows) {
   const bySeason = {};
-  rows.forEach((r) => (bySeason[r.season] ||= []).push(r));
-  return Object.values(bySeason).flatMap((rs) => {
-    const tot = rs.find((r) => r.team === "TOT");
-    return tot ? [tot] : rs;
-  });
+  rows.forEach((r) => (bySeason[r.season + r.source] ||= []).push(r));
+  return Object.values(bySeason).flatMap((rs) => rs.find((r) => r.team === "TOT") ? [rs.find((r) => r.team === "TOT")] : rs);
 }
 
 const STAT_TABS = {
-  pergame: { label: "Por jogo", mult: () => 1 },
-  totals: { label: "Totais", mult: (r) => r.gp },
-  per36: { label: "Por 36 min", mult: (r) => div0(36, r.min) },
-  advanced: { label: "Avançadas" },
+  pergame: "Por jogo", totals: "Totais", per36: "Por 36 min", per100: "Por 100 posses", advanced: "Avançadas",
 };
 
-function statHead(tab) {
-  if (tab === "advanced") {
-    return `<tr><th class="l">Temp.</th><th>Idade</th><th class="l">Time</th><th>J</th><th>MIN</th>
-      <th title="True Shooting %">TS%</th><th title="Effective FG%">eFG%</th><th title="Tentativas de 3 / arremessos">3PAr</th>
-      <th title="Lances livres / arremessos">FTr</th><th>AST/TOV</th><th title="Game Score por jogo">GmSc</th><th>PTS/36</th><th>REB/36</th><th>AST/36</th></tr>`;
+function mult(r, tab) {
+  if (tab === "totals") return r.gp;
+  if (tab === "per36") return div0(36, r.min);
+  if (tab === "per100") {
+    const poss = r.poss != null ? r.poss : (r.min / 48) * PACE_EST;
+    return div0(100, poss);
   }
-  return `<tr><th class="l">Temp.</th><th>Idade</th><th class="l">Time</th><th>J</th><th>JT</th><th>MIN</th>
+  return 1;
+}
+
+function statHead(tab) {
+  const lead = `<th class="l">Temp.</th><th>Idade</th><th class="l">Time</th><th>J</th>`;
+  if (tab === "advanced") {
+    return `<tr>${lead}<th>MIN</th><th title="True Shooting %">TS%</th><th title="Effective FG%">eFG%</th>
+      <th title="Tentativas de 3 / arremessos">3PAr</th><th title="Lances livres / arremessos">FTr</th>
+      <th title="Erros a cada 100 jogadas">TOV%</th><th>AST/TOV</th><th title="Game Score por jogo">GmSc</th>
+      <th title="Saldo de pontos com o jogador em quadra (só jogo simulado)">+/-</th></tr>`;
+  }
+  return `<tr>${lead}<th>JT</th><th>MIN</th>
     <th>FG</th><th>FGA</th><th>FG%</th><th>3P</th><th>3PA</th><th>3P%</th><th>2P</th><th>2PA</th><th>2P%</th><th>eFG%</th>
     <th>FT</th><th>FTA</th><th>FT%</th><th>ORB</th><th>DRB</th><th>TRB</th><th>AST</th><th>STL</th><th>BLK</th><th>TOV</th><th>PF</th><th>PTS</th></tr>`;
 }
 
 function statCells(r, tab) {
-  const fg2m = r.fgm - r.tpm, fg2a = r.fga - r.tpa;
   const efg = div0(r.fgm + 0.5 * r.tpm, r.fga);
   if (tab === "advanced") {
     const ts = div0(r.pts, 2 * (r.fga + 0.44 * r.fta));
     const gmsc = r.pf == null ? null : r.pts + 0.4 * r.fgm - 0.7 * r.fga - 0.4 * (r.fta - r.ftm) + 0.7 * r.orb + 0.3 * r.drb + r.stl + 0.7 * r.ast + 0.7 * r.blk - 0.4 * r.pf - r.tov;
-    const m36 = div0(36, r.min);
     return `<td>${f1(r.min)}</td><td>${p3(ts)}</td><td>${p3(efg)}</td><td>${p3(div0(r.tpa, r.fga))}</td><td>${p3(div0(r.fta, r.fga))}</td>
-      <td>${f1(div0(r.ast, r.tov))}</td><td>${f1(gmsc)}</td><td>${f1(m36 && r.pts * m36)}</td><td>${f1(m36 && r.reb * m36)}</td><td>${f1(m36 && r.ast * m36)}</td>`;
+      <td>${f1(100 * div0(r.tov, r.fga + 0.44 * r.fta + r.tov))}</td><td>${f1(div0(r.ast, r.tov))}</td><td>${f1(gmsc)}</td><td>${sgn(r.pm)}</td>`;
   }
-  const m = STAT_TABS[tab].mult(r) ?? 0;
+  const m = mult(r, tab) ?? 0;
   const fmt = tab === "totals" ? f0 : f1;
   const v = (x) => (x == null ? "" : fmt(x * m));
-  const gs = r.gsTotal != null ? r.gsTotal : r.gs;
-  return `<td>${gs == null ? "" : f0(gs)}</td><td>${tab === "totals" ? f0(r.min * r.gp) : f1(r.min)}</td>
+  const fg2m = r.fgm - r.tpm, fg2a = r.fga - r.tpa;
+  const minCell = tab === "totals" ? f0(r.min * r.gp) : tab === "pergame" ? f1(r.min) : "";
+  return `<td>${r.gs == null ? "" : f0(r.gs)}</td><td>${minCell}</td>
     <td>${v(r.fgm)}</td><td>${v(r.fga)}</td><td>${p3(div0(r.fgm, r.fga))}</td>
     <td>${v(r.tpm)}</td><td>${v(r.tpa)}</td><td>${p3(div0(r.tpm, r.tpa))}</td>
     <td>${v(fg2m)}</td><td>${v(fg2a)}</td><td>${p3(div0(fg2m, fg2a))}</td><td>${p3(efg)}</td>
@@ -535,14 +554,13 @@ function statCells(r, tab) {
     <td>${v(r.tov)}</td><td>${v(r.pf)}</td><td><b>${v(r.pts)}</b></td>`;
 }
 
-function seasonTable(pl, tab) {
+function seasonTable(pl, tab, kind) {
+  const rows = pl[kind];
+  if (!rows.length) return `<p class="muted">${kind === "playoffs" ? "Nunca jogou playoffs." : "Sem estatísticas ainda."}</p>`;
   const born = pl.bio.born;
-  const rows = pl.seasons.map((r) => ({ ...r, gsTotal: r.gs }));
-  const real = rows.filter((r) => r.source === "real");
-  const sim = rows.filter((r) => r.source === "sim");
   const line = (r) => {
     const age = r.age ?? (born ? seasonAge(born, r.season) : "");
-    const tags = (r.source === "sim" ? ' <span class="tag sim">SIM</span>' : "") + (r.current ? ' <span class="tag">atual</span>' : "") + (r.champion ? " 🏆" : "");
+    const tags = (r.source === "sim" ? ' <span class="tag sim">SIM</span>' : "") + (r.current ? ' <span class="tag">atual</span>' : "") + (r.champion && kind === "playoffs" ? " 🏆" : "");
     return `<tr class="${r.team === "TOT" ? "tot" : ""}"><td class="l">${r.season}${tags}</td><td>${age ?? ""}</td><td class="l">${r.team}</td><td>${r.gp}</td>${statCells(r, tab)}</tr>`;
   };
   const careerLine = (label, rs) => {
@@ -551,10 +569,39 @@ function seasonTable(pl, tab) {
     const n = new Set(rs.map((r) => r.season)).size;
     return `<tr class="career"><td class="l">${label}</td><td></td><td class="l">${n} temp.</td><td>${c.gp}</td>${statCells(c, tab)}</tr>`;
   };
-  return `<div class="table-wrap"><table class="stats">${statHead(tab)}
-    ${rows.map(line).join("")}
-    ${careerLine("Carreira NBA", real)}${careerLine("No jogo (simulado)", sim)}
+  return `<div class="table-wrap"><table class="stats">${statHead(tab)}${rows.map(line).join("")}
+    ${careerLine("Carreira NBA", rows.filter((r) => r.source === "real"))}${careerLine("No jogo (simulado)", rows.filter((r) => r.source === "sim"))}
   </table></div>`;
+}
+
+function highsTable(pl, kind) {
+  const rows = pl.highs.filter((h) => h[kind === "playoffs" ? "po" : "reg"]);
+  if (!rows.length) return '<p class="muted">Sem jogos registrados no simulador.</p>';
+  const cols = [["min", "MIN"], ["fgm", "FG"], ["fga", "FGA"], ["tpm", "3P"], ["tpa", "3PA"], ["ftm", "FT"], ["fta", "FTA"],
+    ["orb", "ORB"], ["drb", "DRB"], ["reb", "TRB"], ["ast", "AST"], ["stl", "STL"], ["blk", "BLK"], ["tov", "TOV"], ["pf", "PF"], ["pts", "PTS"]];
+  const body = rows.map((h) => {
+    const x = h[kind === "playoffs" ? "po" : "reg"];
+    return `<tr><td class="l">${h.season} <span class="tag sim">SIM</span>${h.current ? ' <span class="tag">atual</span>' : ""}</td><td class="l">${h.team}</td>${cols.map(([k]) => `<td>${k === "pts" ? `<b>${f0(x[k])}</b>` : f0(x[k])}</td>`).join("")}</tr>`;
+  }).join("");
+  const best = {};
+  rows.forEach((h) => { const x = h[kind === "playoffs" ? "po" : "reg"]; cols.forEach(([k]) => (best[k] = Math.max(best[k] ?? -Infinity, x[k] ?? 0))); });
+  return `<div class="table-wrap"><table class="stats"><tr><th class="l">Temp.</th><th class="l">Time</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}</tr>
+    ${body}<tr class="career"><td class="l">Carreira</td><td></td>${cols.map(([k]) => `<td>${f0(best[k])}</td>`).join("")}</tr></table></div>`;
+}
+
+function bling(awards) {
+  const count = {};
+  awards.forEach((a) => {
+    const n = awardName(a.award);
+    (count[n] ||= []).push(a.season);
+  });
+  const order = ["Campeão da NBA", "MVP", "MVP das Finais", "Defensor do Ano", "Calouro do Ano", "Sexto Homem do Ano"];
+  const names = Object.keys(count).sort((a, b) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)) || count[b].length - count[a].length);
+  return names.map((n) => {
+    const ss = count[n];
+    const label = ss.length > 1 ? `${ss.length}x ${n}` : `${ss[0]} ${n}`;
+    return `<span class="bling ${n.startsWith("Campeão") ? "gold" : ""}" title="${esc(ss.join(", "))}">${esc(label)}</span>`;
+  }).join("");
 }
 
 VIEWS.player = async (id) => {
@@ -565,35 +612,58 @@ VIEWS.player = async (id) => {
   const born = b.born ? new Date(b.born + "T00:00:00") : null;
   const bornTxt = born ? `${born.getDate()} de ${MONTHS[born.getMonth()]} de ${born.getFullYear()} (${ageAt(b.born, today)} anos)${b.birthplace ? ` em ${esc(b.birthplace)}` : ""}` : null;
   const initials = pl.name.split(" ").map((w) => w[0]).slice(0, 2).join("");
+  const draft = b.draft ? esc(b.draft).replace(/Rd (\d+), Pk (\d+)/, "$1ª rodada, $2ª escolha") : (pl.real ? "Não draftado" : null);
 
-  // resumo: temporada atual simulada x carreira (como a faixa de resumo do Basketball-Reference)
-  const cur = pl.seasons.find((r) => r.current);
-  const realRows = pl.seasons.filter((r) => r.source === "real");
-  const career = realRows.length ? aggregate(careerRows(realRows)) : (pl.seasons.length ? aggregate(careerRows(pl.seasons)) : null);
+  const cur = pl.regular.find((r) => r.current);
+  const firstReal = pl.regular.find((r) => r.source === "real");
+  const debut = b.debut || (firstReal ? `temporada ${firstReal.season}` : null);
+  const realRows = pl.regular.filter((r) => r.source === "real");
+  const career = pl.regular.length ? aggregate(careerRows(realRows.length ? realRows : pl.regular)) : null;
   const sumCol = (label, r) => !r ? "" : `<div class="sum-col"><div class="sum-h">${label}</div>
       <div><span>J</span><b>${r.gp}</b></div><div><span>PTS</span><b>${f1(r.pts)}</b></div><div><span>REB</span><b>${f1(r.reb)}</b></div>
       <div><span>AST</span><b>${f1(r.ast)}</b></div><div><span>FG%</span><b>${f1(100 * div0(r.fgm, r.fga))}</b></div>
       <div><span>3P%</span><b>${f1(100 * div0(r.tpm, r.tpa))}</b></div><div><span>FT%</span><b>${f1(100 * div0(r.ftm, r.fta))}</b></div>
       <div><span>eFG%</span><b>${f1(100 * div0(r.fgm + 0.5 * r.tpm, r.fga))}</b></div></div>`;
 
+  const last5 = pl.gamelog.slice(-5).reverse();
+  const logRow = (g, i) => `<tr class="clickable" data-game="${g.idx}"><td class="l">${i}${g.playoff ? ' <span class="tag">PO</span>' : ""}</td>
+      <td class="l">${g.home ? "" : "@"}${g.opp}</td><td class="l"><span class="${g.won ? "W" : "L"}">${g.won ? "V" : "D"}</span> ${g.score}</td>
+      <td>${g.gs ? "*" : ""}</td><td>${Math.round(g.min)}</td><td><b>${g.pts}</b></td><td>${g.reb}</td><td>${g.ast}</td><td>${g.stl}</td><td>${g.blk}</td>
+      <td>${g.fgm}-${g.fga}</td><td>${g.tpm}-${g.tpa}</td><td>${g.ftm}-${g.fta}</td><td>${g.tov}</td><td>${g.pf ?? ""}</td><td>${g.pm != null ? (g.pm > 0 ? "+" : "") + g.pm : ""}</td></tr>`;
+  const logHead = `<tr><th class="l">#</th><th class="l">Adv.</th><th class="l">Res.</th><th title="Titular">T</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>FG</th><th>3P</th><th>FT</th><th>TOV</th><th>PF</th><th>+/-</th></tr>`;
+
+  const awardsBySeason = {};
+  pl.awards.forEach((a) => (awardsBySeason[a.season] ||= []).push(a));
+  pl.ranks.forEach((r) => (awardsBySeason[r.season] ||= []).push({ rank: r }));
+  const honors = Object.keys(awardsBySeason).sort().reverse().map((season) => `<li><b>${season}</b>: ${awardsBySeason[season].map((a) => a.rank
+      ? `${a.rank.rank}º em ${STAT_NAMES[a.rank.stat] || a.rank.stat} por jogo <span class="tag sim">SIM</span>`
+      : `${esc(awardName(a.award))}${a.source === "sim" ? ' <span class="tag sim">SIM</span>' : ""}`).join(" · ")}</li>`).join("");
+
   let tab = VIEWS.player.tab || "pergame";
+  let kind = VIEWS.player.kind || "regular";
+  const section = (idName, title, body, extra = "") => `<div class="card section" id="${idName}"><div class="trade-bar"><h3>${title}</h3>${extra}</div>${body}</div>`;
+
   $("#view").innerHTML = `
-    <div><button class="btn small ghost" id="back-btn">← Voltar</button></div>
+    <div class="player-top"><button class="btn small ghost" id="back-btn">← Voltar</button>
+      <nav class="jump">${[["s-stats", "Estatísticas"], ["s-highs", "Recordes"], ["s-series", "Playoffs"], ["s-similar", "Parecidos"], ["s-honors", "Prêmios"], ["s-tx", "Transações"], ["s-salary", "Salários"]].map(([i, l]) => `<a data-jump="${i}">${l}</a>`).join("")}</nav></div>
     <div class="card player-head">
       <div class="avatar">${b.jersey ? `<span class="jersey">#${esc(b.jersey)}</span>` : ""}<span>${esc(initials)}</span></div>
       <div class="bio">
         <h1>${esc(pl.name)}</h1>
         <p><b>Posição:</b> ${POS_NAMES[pl.pos] || pl.pos} (${pl.pos})${b.jersey ? ` ▪ <b>Camisa:</b> ${esc(b.jersey)}` : ""}</p>
         ${b.height ? `<p>${esc(b.height)}, ${esc(b.weight || "")} <span class="muted">(${cm ? (cm / 100).toFixed(2).replace(".", ",") + " m" : ""}${kg ? `, ${kg} kg` : ""})</span></p>` : ""}
-        <p><b>Time:</b> ${pl.team ? `<a class="team-link" data-team="${pl.team}">${esc(pl.team_name)}</a>` : "Agente livre"}</p>
+        <p><b>Time:</b> ${pl.team ? `<a class="team-link" data-team="${pl.team}">${esc(pl.team_name)}</a>` : esc(pl.team_name)}</p>
         ${bornTxt ? `<p><b>Nascimento:</b> ${bornTxt}</p>` : `<p><b>Idade:</b> ${pl.age} anos</p>`}
-        ${b.born !== undefined ? `<p><b>Universidade:</b> ${esc(b.college || "—")}</p>` : ""}
+        ${"college" in b ? `<p><b>Universidade:</b> ${esc(b.college || "—")}</p>` : ""}
+        ${draft ? `<p><b>Draft:</b> ${draft}</p>` : ""}
+        ${debut ? `<p><b>Estreia na NBA:</b> ${debut}</p>` : ""}
         ${b.experience != null ? `<p><b>Experiência:</b> ${b.experience ? `${b.experience} temporada${b.experience > 1 ? "s" : ""}` : "calouro"}</p>` : ""}
-        <p><b>Contrato:</b> ${money(pl.salary)} por temporada · ${pl.years} ano${pl.years > 1 ? "s" : ""} restante${pl.years > 1 ? "s" : ""}</p>
+        ${pl.retired ? "" : `<p><b>Contrato:</b> ${money(pl.salary)} por temporada · ${pl.years} ano${pl.years > 1 ? "s" : ""} restante${pl.years > 1 ? "s" : ""}</p>`}
         ${pl.injured ? `<p class="L">🚑 Lesionado: fora por ${pl.injured} jogo(s)</p>` : ""}
       </div>
       <div class="ovr-box"><div class="label">OVR</div><div class="big">${rcell(pl.ovr)}</div><div class="label">POT</div><div>${rcell(pl.pot)}</div></div>
     </div>
+    ${pl.awards.length ? `<div class="bling-row">${bling(pl.awards)}</div>` : ""}
 
     ${(cur || career) ? `<div class="card summary">${sumCol(`${pl.season_label} (simulada)`, cur)}${sumCol(realRows.length ? "Carreira NBA" : "Carreira", career)}</div>` : ""}
 
@@ -601,31 +671,55 @@ VIEWS.player = async (id) => {
       <div class="card"><h3>Atributos</h3>
         ${RATING_LABELS.map(([k, l]) => `<div class="rbar"><span>${l}</span><div class="bar"><div class="${ratingClass(pl.ratings[k])}" style="width:${pl.ratings[k]}%"></div></div><b>${pl.ratings[k]}</b></div>`).join("")}
       </div>
-      <div class="card"><h3>Log de jogos ${pl.season_label} (simulado)</h3>
-        ${pl.gamelog.length ? `<div class="table-wrap gamelog"><table>
-          <tr><th class="l">#</th><th class="l">Adv.</th><th class="l">Res.</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>FG</th><th>3P</th><th>FT</th><th>TOV</th></tr>
-          ${pl.gamelog.map((g, i) => `<tr class="clickable" data-game="${g.idx}"><td class="l">${i + 1}${g.playoff ? ' <span class="tag">PO</span>' : ""}</td>
-            <td class="l">${g.home ? "" : "@"}${g.opp}</td><td class="l"><span class="${g.won ? "W" : "L"}">${g.won ? "V" : "D"}</span> ${g.score}</td>
-            <td>${Math.round(g.min)}</td><td><b>${g.pts}</b></td><td>${g.reb}</td><td>${g.ast}</td><td>${g.stl}</td><td>${g.blk}</td>
-            <td>${g.fgm}-${g.fga}</td><td>${g.tpm}-${g.tpa}</td><td>${g.ftm}-${g.fta}</td><td>${g.tov}</td></tr>`).reverse().join("")}
-        </table></div>` : '<p class="muted">Ainda não entrou em quadra nesta temporada.</p>'}
+      <div class="card"><h3>Últimos 5 jogos</h3>
+        ${last5.length ? `<div class="table-wrap"><table>${logHead}${last5.map((g, i) => logRow(g, pl.gamelog.length - i)).join("")}</table></div>
+          ${pl.gamelog.length > 5 ? `<details class="fulllog"><summary>Ver log completo da temporada (${pl.gamelog.length} jogos)</summary>
+            <div class="table-wrap gamelog"><table>${logHead}${pl.gamelog.map((g, i) => logRow(g, i + 1)).reverse().join("")}</table></div></details>` : ""}`
+          : '<p class="muted">Ainda não entrou em quadra nesta temporada.</p>'}
       </div>
     </div>
 
-    <div class="card">
-      <div class="trade-bar"><h3>Estatísticas por temporada</h3>
-        <div class="tabs">${Object.entries(STAT_TABS).map(([k, t]) => `<button class="tab ${k === tab ? "active" : ""}" data-tab="${k}">${t.label}</button>`).join("")}</div></div>
-      <div id="season-table">${pl.seasons.length ? seasonTable(pl, tab) : '<p class="muted">Sem estatísticas ainda.</p>'}</div>
-      ${pl.seasons.some((r) => r.source === "real") ? '<p class="muted small-note">Temporadas reais: dados da ESPN. Linhas <span class="tag sim">SIM</span> são temporadas simuladas no jogo (sem rebotes ofensivos/defensivos separados nem faltas).</p>' : ""}
-    </div>`;
+    ${section("s-stats", "Estatísticas", `<div id="season-table">${seasonTable(pl, tab, kind)}</div>
+      <p class="muted small-note">Temporadas reais: dados da ESPN. <span class="tag sim">SIM</span> = temporada simulada no jogo.
+      "Por 100 posses" das temporadas reais é estimado (ritmo de ${PACE_EST} posses por jogo).</p>`,
+      `<div class="tabs">
+        <span class="seg">${["regular", "playoffs"].map((k) => `<button class="tab ${k === kind ? "active" : ""}" data-kind="${k}">${k === "regular" ? "Temporada regular" : "Playoffs"}</button>`).join("")}</span>
+        ${Object.entries(STAT_TABS).map(([k, l]) => `<button class="tab ${k === tab ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>`)}
 
+    ${section("s-highs", "Recordes em jogos", `<div id="highs-table">${highsTable(pl, kind)}</div>`)}
+
+    ${section("s-series", "Séries de playoffs", pl.series.length ? `<div class="table-wrap"><table>
+        <tr><th class="l">Temp.</th><th class="l">Time</th><th class="l">Rodada</th><th class="l">Adversário</th><th class="l">Resultado</th></tr>
+        ${pl.series.slice().reverse().flatMap((s) => s.series.map((x) => `<tr><td class="l">${s.season} <span class="tag sim">SIM</span></td><td class="l">${s.team}</td><td class="l">${x.round}</td><td class="l">${x.opp}</td>
+          <td class="l">${x.won == null ? `em andamento (${x.w}-${x.l})` : `<span class="${x.won ? "W" : "L"}">${x.won ? "Venceu" : "Perdeu"}</span> ${x.w}-${x.l}`}${x.won && x.round === "Finais da NBA" ? " 🏆" : ""}</td></tr>`)).join("")}
+      </table></div>` : '<p class="muted">Nenhuma série de playoff no simulador ainda.</p>')}
+
+    ${section("s-similar", "Jogadores parecidos", `<p class="muted small-note" style="margin-top:0">Perfil de atributos, idade e posição mais próximos na liga atual.</p>
+      <div class="table-wrap"><table><tr><th class="l">Jogador</th><th class="l">Time</th><th>Pos</th><th>Idade</th><th>OVR</th><th>Semelhança</th></tr>
+      ${pl.similar.map((q) => `<tr><td class="l name">${plink(q.id, q.name)}</td><td class="l">${q.team || "FA"}</td><td>${q.pos}</td><td>${q.age}</td><td>${rcell(q.ovr)}</td><td>${q.score}</td></tr>`).join("")}</table></div>`)}
+
+    ${section("s-honors", "Prêmios, rankings e honrarias", honors ? `<ul class="honors">${honors}</ul>` : '<p class="muted">Nenhum prêmio ainda.</p>')}
+
+    ${section("s-tx", "Transações", pl.transactions.length ? `<ul class="honors">${pl.transactions.slice().reverse().map((t) => `<li><b>${t.season}</b>${t.phase === "offseason" ? " (offseason)" : t.day ? ` (dia ${t.day})` : ""}: ${esc(t.text)}</li>`).join("")}</ul>`
+      : '<p class="muted">Nenhuma transação registrada no simulador.</p>')}
+
+    ${section("s-salary", "Salários e contrato atual", pl.contract.length ? `<div class="table-wrap"><table>
+        <tr><th class="l">Temporada</th><th class="l">Time</th><th>Salário</th></tr>
+        ${pl.contract.map((c) => `<tr><td class="l">${c.season}</td><td class="l">${pl.team || "—"}</td><td>${money(c.salary)}</td></tr>`).join("")}
+        <tr class="career"><td class="l">Total</td><td></td><td>${money(pl.contract.reduce((a, c) => a + c.salary, 0))}</td></tr></table></div>`
+      : '<p class="muted">Sem contrato.</p>')}`;
+
+  const redraw = () => {
+    $("#season-table").innerHTML = seasonTable(pl, tab, kind);
+    $("#highs-table").innerHTML = highsTable(pl, kind);
+    $$("[data-tab]").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab));
+    $$("[data-kind]").forEach((x) => x.classList.toggle("active", x.dataset.kind === kind));
+  };
+  $$("[data-tab]").forEach((btn) => (btn.onclick = () => { tab = VIEWS.player.tab = btn.dataset.tab; redraw(); }));
+  $$("[data-kind]").forEach((btn) => (btn.onclick = () => { kind = VIEWS.player.kind = btn.dataset.kind; redraw(); }));
+  $$("[data-jump]").forEach((a) => (a.onclick = () => $("#" + a.dataset.jump).scrollIntoView({ behavior: "smooth" })));
   $("#back-btn").onclick = () => (history.length > 1 ? history.back() : go("dashboard"));
   $$(".team-link").forEach((a) => (a.onclick = () => openTeam(a.dataset.team)));
-  $$("[data-tab]").forEach((btn) => (btn.onclick = () => {
-    VIEWS.player.tab = btn.dataset.tab;
-    $$("[data-tab]").forEach((x) => x.classList.toggle("active", x === btn));
-    $("#season-table").innerHTML = seasonTable(pl, btn.dataset.tab);
-  }));
   bindGameRows($("#view"));
 };
 

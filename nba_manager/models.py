@@ -6,6 +6,14 @@ from typing import Any, Dict, List
 
 POSITIONS = ("PG", "SG", "SF", "PF", "C")
 
+STAT_KEYS = ("gp", "min", "pts", "reb", "orb", "drb", "ast", "stl", "blk", "fgm", "fga",
+             "tpm", "tpa", "ftm", "fta", "tov", "pf", "gs", "pm", "poss")
+
+
+def blank_stats() -> Dict[str, float]:
+    return {k: 0 for k in STAT_KEYS}
+
+
 RATING_KEYS = (
     "three",       # arremesso de 3
     "mid",         # meia distância
@@ -37,10 +45,12 @@ class Player:
     bio: Dict[str, Any] = field(default_factory=dict)        # dados pessoais (modo real)
     career: List[Dict[str, Any]] = field(default_factory=list)  # temporadas reais na NBA
     history: List[Dict[str, Any]] = field(default_factory=list)  # temporadas simuladas no jogo
-    season_stats: Dict[str, float] = field(default_factory=lambda: {
-        "gp": 0, "min": 0, "pts": 0, "reb": 0, "ast": 0, "stl": 0, "blk": 0,
-        "fgm": 0, "fga": 0, "tpm": 0, "tpa": 0, "ftm": 0, "fta": 0, "tov": 0,
-    })
+    season_stats: Dict[str, float] = field(default_factory=blank_stats)
+    playoff_stats: Dict[str, float] = field(default_factory=blank_stats)
+    real_awards: List[Dict[str, str]] = field(default_factory=list)   # prêmios reais (ESPN)
+    sim_awards: List[Dict[str, str]] = field(default_factory=list)    # prêmios ganhos no jogo
+    real_playoffs: List[Dict[str, Any]] = field(default_factory=list)  # playoffs reais na NBA
+    rookie: bool = False
 
     @property
     def overall(self) -> int:
@@ -59,8 +69,8 @@ class Player:
         return self.season_stats[key] / gp if gp else 0.0
 
     def reset_stats(self) -> None:
-        for k in self.season_stats:
-            self.season_stats[k] = 0
+        self.season_stats = blank_stats()
+        self.playoff_stats = blank_stats()
 
 
 @dataclass

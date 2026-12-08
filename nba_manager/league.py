@@ -13,7 +13,7 @@ from .data import (LUXURY_TAX, REAL_LUXURY_TAX, REAL_ROSTER_MAX, REAL_SALARY_CAP
 from .engine import GameResult, simulate_game
 from .generator import (estimate_salary, load_real_league, reserve_ids_above, generate_draft_class, generate_free_agents,
                         generate_league)
-from .models import Contract, Player, Team
+from .models import STAT_KEYS, Contract, Player, Team
 
 GAMES_PER_SEASON = 82
 
@@ -83,6 +83,9 @@ class League:
     champions: Dict[int, str] = field(default_factory=dict)
     news: List[str] = field(default_factory=list)
     real: bool = False  # True = elencos reais da NBA
+    transactions: List[dict] = field(default_factory=list)
+    awards: Dict[str, List[dict]] = field(default_factory=dict)  # temporada -> prêmios
+    retired: List[Player] = field(default_factory=list)
 
     def __post_init__(self):
         self.rng = random.Random(self.seed)
@@ -129,7 +132,7 @@ class League:
         self._apply_injuries(away)
         return res
 
-    def _record_stats(self, res: GameResult) -> None:
+    def _record_stats(self, res: GameResult, playoff: bool = False) -> None:
         for team_id, lines in res.box.items():
             team = self.teams[team_id]
             by_id = {p.id: p for p in team.roster}
@@ -137,9 +140,22 @@ class League:
                 p = by_id.get(pid)
                 if not p:
                     continue
-                p.season_stats["gp"] += 1
+                if playoff:
+                    if not getattr(p, "playoff_stats", None):
+                        p.playoff_stats = {k: 0 for k in STAT_KEYS}
+                    target = p.playoff_stats
+                else:
+                    target = p.season_stats
+                target["gp"] = target.get("gp", 0) + 1
                 for k, v in line.items():
-                    p.season_stats[k] += v
+                    target[k] = target.get(k, 0) + v
+
+    # ------------------------------------------------------------ transações
+    def _tx(self, kind: str, text: str, pids: List[int], team: Optional[str] = None) -> None:
+        if not hasattr(self, "transactions") or self.transactions is None:
+            self.transactions = []
+        self.transactions.append({"season": self.season_label, "day": self.day, "phase": self.phase,
+                                  "kind": kind, "text": text, "pids": list(pids), "team": team})
 
     def _apply_injuries(self, team: Team) -> None:
         for p in team.roster:
@@ -213,6 +229,7 @@ class League:
             else:
                 s.wins_low += 1
             res.playoff = True
+            self._record_stats(res, playoff=True)
             out.append(res)
         self.results.extend(out)
         if all(s.done for s in current):
@@ -252,6 +269,8 @@ class League:
         fa.team_id = team.id
         team.roster.append(fa)
         self.log(f"{team.id} contratou {fa.name} (${fa.contract.salary}M x {fa.contract.years}a).")
+        self._tx("contratação", f"Assinou com {team.full_name} como agente livre "
+                 f"(${fa.contract.salary}M por {fa.contract.years} ano(s)).", [fa.id], team.id)
         return f"{fa.name} contratado!"
 
     def release_player(self, player_id: int, team_id: Optional[str] = None) -> str:
@@ -266,6 +285,7 @@ class League:
         p.team_id = None
         self.free_agents.append(p)
         self.log(f"{team.id} dispensou {p.name}.")
+        self._tx("dispensa", f"Dispensado por {team.full_name}.", [p.id], team.id)
         return f"{p.name} dispensado."
 
     @staticmethod
@@ -302,6 +322,9 @@ class League:
             p.team_id = me.id
         me.starters = [i for i in me.starters if i not in give_ids]
         them.starters = [i for i in them.starters if i not in get_ids]
+        desc = (f"Trocado: {me.full_name} enviou {', '.join(p.name for p in give)} para "
+                f"{them.full_name} em troca de {', '.join(p.name for p in get)}.")
+        self._tx("troca", desc, [p.id for p in give + get], me.id)
         self.log(f"TROCA: {me.id} envia {', '.join(p.name for p in give)} "
                  f"para {them.id} por {', '.join(p.name for p in get)}.")
         return True, "Troca aceita!"
@@ -332,13 +355,21 @@ class League:
         report: List[str] = []
         rng = self.rng
         self._archive_season()
+        for team in self.teams.values():
+            for p in team.roster:
+                p.rookie = False
         draft_order = [t.id for t in sorted(self.teams.values(), key=lambda t: (t.win_pct, t.rating))]
 
         for team in self.teams.values():
             for p in list(team.roster):
                 self._develop(p)
-                if p.age >= 35 and rng.random() < 0.5 or p.age >= 39:
+                # aposentadoria: mais provável com a idade, menos provável para quem ainda é bom
+                retire_chance = 0.0 if p.age < 34 else 0.12 + (p.age - 34) * 0.13 - (p.overall - 60) * 0.012
+                if rng.random() < retire_chance or p.age >= 44:
                     team.roster.remove(p)
+                    p.team_id = None
+                    self._tx("aposentadoria", f"Anunciou a aposentadoria aos {p.age} anos.", [p.id], team.id)
+                    self.retired.append(p)
                     if team.id == self.user_team:
                         report.append(f"{p.name} se aposentou.")
                     continue
@@ -351,6 +382,8 @@ class League:
                         keep = p.overall >= 50  # o usuário pode dispensar depois
                     if keep and (team.payroll - p.contract.salary + new_sal) <= self.tax * 1.15:
                         p.contract = Contract(new_sal, rng.randint(1, 4))
+                        self._tx("renovação", f"Renovou com {team.full_name} "
+                                 f"(${new_sal}M por {p.contract.years} ano(s)).", [p.id], team.id)
                         if team.id == self.user_team:
                             report.append(f"{p.name} renovou: ${new_sal}M x {p.contract.years}a.")
                     else:
@@ -358,6 +391,8 @@ class League:
                         p.team_id = None
                         p.contract = Contract(estimate_salary(p), rng.randint(1, 3))
                         self.free_agents.append(p)
+                        self._tx("agente livre", f"Contrato com {team.full_name} terminou; virou agente livre.",
+                                 [p.id], team.id)
                         if team.id == self.user_team:
                             report.append(f"{p.name} saiu como agente livre.")
                 p.reset_stats()
@@ -378,6 +413,11 @@ class League:
                 rookie_sal = round(max(1.1, 10.5 - pick_no * 0.3), 1) if rnd == 0 else 1.1
                 pick.contract = Contract(rookie_sal, 4 if rnd == 0 else 2)
                 pick.team_id = team.id
+                pick.rookie = True
+                pick.bio = {"draft": f"{self.season + 1}: {rnd + 1}ª rodada, {pick_no}ª escolha ({team.id})",
+                            "debut": self.season + 1, "experience": 0}
+                self._tx("draft", f"Escolhido por {team.full_name} no draft de {self.season + 1} "
+                         f"({rnd + 1}ª rodada, {pick_no}ª escolha).", [pick.id], team.id)
                 team.roster.append(pick)
                 if team.id == self.user_team:
                     report.append(f"Draft: escolha #{pick_no} — {pick.name} ({pick.position}, "
@@ -400,21 +440,145 @@ class League:
         self.log(f"Começa a temporada {self.season}!")
         return report
 
+    ROUND_NAMES = ["1ª rodada", "Semifinais de conferência", "Finais de conferência", "Finais da NBA"]
+
+    def series_for(self, team_id: str) -> List[dict]:
+        """Séries de playoff de um time na temporada atual."""
+        out = []
+        for i, rnd in enumerate(self.playoff_rounds):
+            for sr in rnd:
+                if team_id not in (sr.high, sr.low):
+                    continue
+                high = team_id == sr.high
+                w, l = (sr.wins_high, sr.wins_low) if high else (sr.wins_low, sr.wins_high)
+                out.append({"round": self.ROUND_NAMES[i] if i < 4 else f"Rodada {i + 1}",
+                            "opp": sr.low if high else sr.high, "w": w, "l": l,
+                            "won": sr.winner == team_id if sr.done else None})
+        return out
+
+    def game_highs(self) -> Dict[int, Dict[str, Dict[str, float]]]:
+        """Recordes por jogo de cada jogador na temporada atual: {pid: {"reg": {...}, "po": {...}}}."""
+        keys = ("min", "pts", "reb", "orb", "drb", "ast", "stl", "blk", "fgm", "fga",
+                "tpm", "tpa", "ftm", "fta", "tov", "pf", "pm")
+        highs: Dict[int, Dict[str, Dict[str, float]]] = {}
+        for g in self.results:
+            kind = "po" if g.playoff else "reg"
+            for lines in g.box.values():
+                for pid, line in lines.items():
+                    h = highs.setdefault(pid, {}).setdefault(kind, {})
+                    for k in keys:
+                        v = line.get(k, 0)
+                        if k not in h or v > h[k]:
+                            h[k] = v
+        return highs
+
+    def compute_awards(self) -> List[dict]:
+        """Prêmios da temporada simulada (temporada regular + finais)."""
+        players = [p for t in self.teams.values() for p in t.roster] + list(self.free_agents)
+        max_gp = max((p.season_stats["gp"] for p in players), default=0)
+        qualified = [p for p in players if p.season_stats["gp"] >= max(1, 0.55 * max_gp)]
+        if not qualified:
+            return []
+
+        def pg(p, k):
+            return p.season_stats.get(k, 0) / max(p.season_stats["gp"], 1)
+
+        def gmsc(p):
+            s = p.season_stats
+            gp = max(s["gp"], 1)
+            return (s["pts"] + 0.4 * s["fgm"] - 0.7 * s["fga"] - 0.4 * (s["fta"] - s["ftm"])
+                    + 0.7 * s.get("orb", 0) + 0.3 * s.get("drb", 0) + s["stl"] + 0.7 * s["ast"]
+                    + 0.7 * s["blk"] - 0.4 * s.get("pf", 0) - s["tov"]) / gp
+
+        def win(p):
+            t = self.teams.get(p.team_id)
+            return t.win_pct if t else 0.3
+
+        value = {p.id: gmsc(p) * (0.7 + 0.6 * win(p)) for p in qualified}
+        awards: List[dict] = []
+
+        def give(name, p):
+            awards.append({"award": name, "pid": p.id, "name": p.name, "team": p.team_id})
+
+        ranked = sorted(qualified, key=lambda p: -value[p.id])
+        give("MVP", ranked[0])
+        give("Defensor do Ano", max(qualified, key=lambda p: pg(p, "stl") * 3 + pg(p, "blk") * 3
+                                    + pg(p, "drb") * 0.5 + p.ratings["defense"] * 0.12 + win(p) * 3))
+        rookies = [p for p in qualified if getattr(p, "rookie", False)]
+        if rookies:
+            give("Calouro do Ano", max(rookies, key=gmsc))
+        bench = [p for p in qualified if p.season_stats.get("gs", 0) < p.season_stats["gp"] / 2]
+        if bench:
+            give("Sexto Homem do Ano", max(bench, key=gmsc))
+        for i, label in enumerate(("All-NBA 1º Time", "All-NBA 2º Time", "All-NBA 3º Time")):
+            for p in ranked[i * 5:(i + 1) * 5]:
+                give(label, p)
+        give("Cestinha da temporada", max(qualified, key=lambda p: pg(p, "pts")))
+        give("Líder em rebotes", max(qualified, key=lambda p: pg(p, "reb")))
+        give("Líder em assistências", max(qualified, key=lambda p: pg(p, "ast")))
+        champ = self.champions.get(self.season)
+        if champ:
+            finalists = self.playoff_rounds[-1][0] if self.playoff_rounds else None
+            score: Dict[int, float] = {}
+            for g in self.results:
+                if g.playoff and finalists and {g.home, g.away} == {finalists.high, finalists.low}:
+                    for pid, line in g.box.get(champ, {}).items():
+                        score[pid] = score.get(pid, 0) + line["pts"] + line["reb"] * 0.6 + line["ast"] * 0.8
+            team = self.teams[champ]
+            if score:
+                best = max(score, key=score.get)
+                fmvp = next((p for p in team.roster if p.id == best), None)
+                if fmvp:
+                    give("MVP das Finais", fmvp)
+            for p in team.roster:
+                if p.season_stats["gp"] or p.playoff_stats.get("gp"):
+                    give("Campeão da NBA", p)
+        return awards
+
     def _archive_season(self) -> None:
-        """Guarda a linha da temporada (totais) no histórico de cada jogador."""
+        """Guarda a temporada de cada jogador: estatísticas, recordes, séries, rankings e prêmios."""
         playoff_teams = {t for rnd in self.playoff_rounds for sr in rnd for t in (sr.high, sr.low)}
         champion = self.champions.get(self.season)
         everyone = [(t.id, p) for t in self.teams.values() for p in t.roster] + \
                    [(p.team_id or "FA", p) for p in self.free_agents]
+        highs = self.game_highs()
+
+        # rankings da liga (top 10 por jogo), como em "Leaderboards"
+        ranks: Dict[int, Dict[str, int]] = {}
+        for stat in ("pts", "reb", "ast", "stl", "blk"):
+            for i, p in enumerate(self.leaders(stat, 10, min_games=40), 1):
+                ranks.setdefault(p.id, {})[stat] = i
+
+        season_awards = self.compute_awards()
+        self.awards[self.season_label] = season_awards
+        by_pid: Dict[int, List[str]] = {}
+        for a in season_awards:
+            by_pid.setdefault(a["pid"], []).append(a["award"])
+        for a in season_awards:
+            if a["award"] in ("MVP", "Defensor do Ano", "Calouro do Ano", "Sexto Homem do Ano", "MVP das Finais"):
+                self.log(f"🏅 {a['award']} {self.season_label}: {a['name']} ({a['team']})")
+
+        series_cache: Dict[str, List[dict]] = {}
         for team_id, p in everyone:
-            if p.season_stats["gp"] <= 0:
+            for award in by_pid.get(p.id, []):
+                if not getattr(p, "sim_awards", None):
+                    p.sim_awards = []
+                p.sim_awards.append({"season": self.season_label, "award": award})
+            po = getattr(p, "playoff_stats", None) or {}
+            if p.season_stats["gp"] <= 0 and not po.get("gp"):
                 continue
             if not hasattr(p, "history") or p.history is None:
                 p.history = []
+            if team_id not in series_cache:
+                series_cache[team_id] = self.series_for(team_id)
             p.history.append({
                 "season": self.season_label, "team": team_id, "age": p.age, "ovr": p.overall,
                 "playoffs": team_id in playoff_teams, "champion": team_id == champion,
                 **{k: v for k, v in p.season_stats.items()},
+                "po": dict(po) if po.get("gp") else None,
+                "highs": highs.get(p.id, {}),
+                "series": series_cache[team_id] if po.get("gp") else [],
+                "ranks": ranks.get(p.id, {}),
             })
 
     def _ai_balance_roster(self, team: Team, is_user: bool = False) -> None:
@@ -423,6 +587,7 @@ class League:
             team.roster.remove(worst)
             worst.team_id = None
             self.free_agents.append(worst)
+            self._tx("dispensa", f"Dispensado por {team.full_name}.", [worst.id], team.id)
         while len(team.roster) < ROSTER_MIN:
             options = sorted((p for p in self.free_agents if self.can_afford(team, p.contract.salary)),
                              key=lambda p: p.overall, reverse=True)
@@ -434,6 +599,8 @@ class League:
             self.free_agents.remove(p)
             p.team_id = team.id
             team.roster.append(p)
+            self._tx("contratação", f"Assinou com {team.full_name} como agente livre "
+                     f"(${p.contract.salary}M por {p.contract.years} ano(s)).", [p.id], team.id)
 
     # ------------------------------------------------------------ persistência
     def to_bytes(self) -> bytes:

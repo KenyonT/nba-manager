@@ -256,7 +256,49 @@ class GameAPI:
             for p in t.roster:
                 if p.id == pid:
                     return p
-        return next((p for p in self.lg.free_agents if p.id == pid), None)
+        for p in list(self.lg.free_agents) + list(getattr(self.lg, "retired", []) or []):
+            if p.id == pid:
+                return p
+        return None
+
+    @staticmethod
+    def _real_rows(rows) -> List[Dict[str, Any]]:
+        keys = ("gp", "gs", "min", "fgm", "fga", "tpm", "tpa", "ftm", "fta",
+                "orb", "drb", "ast", "stl", "blk", "tov", "pf", "pts")
+        # a temporada em que o simulador começa (e as seguintes) é jogada no simulador:
+        # a linha real parcial dela não entra, senão a temporada apareceria duas vezes
+        first_sim = League.__dataclass_fields__["season"].default
+        out = []
+        for row in rows or []:
+            if int(row["s"][:4]) >= first_sim:
+                continue
+            line = dict(zip(keys, row["v"]))
+            line["reb"] = round(line["orb"] + line["drb"], 1)
+            out.append({"season": row["s"], "team": row["t"], "source": "real", "poss": None, "pm": None, **line})
+        return out
+
+    @staticmethod
+    def _sim_row(season: str, team: str, totals: Dict[str, float], **extra) -> Dict[str, Any]:
+        gp = totals.get("gp", 0) or 1
+        per = {k: round(totals.get(k, 0) / gp, 3) for k in
+               ("min", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "orb", "drb", "reb",
+                "ast", "stl", "blk", "tov", "pf", "pts", "pm", "poss")}
+        has_split = "orb" in totals  # saves antigos não tinham rebote ofensivo/defensivo nem faltas
+        if not has_split:
+            for k in ("orb", "drb", "pf", "pm", "poss"):
+                per[k] = None
+        return {"season": season, "team": team, "source": "sim", "gp": int(totals.get("gp", 0)),
+                "gs": int(totals["gs"]) if "gs" in totals else None, **per, **extra}
+
+    def _similar(self, p: Player, n: int = 6) -> List[Dict[str, Any]]:
+        """Jogadores com perfil de atributos parecido (como os "Similarity Scores")."""
+        pool = [q for t in self.lg.teams.values() for q in t.roster] + list(self.lg.free_agents)
+        def dist(q):
+            d = sum((p.ratings[k] - q.ratings[k]) ** 2 for k in p.ratings) ** 0.5
+            return d + abs(p.age - q.age) * 0.8 + (0 if q.position == p.position else 4)
+        best = sorted((q for q in pool if q.id != p.id), key=dist)[:n]
+        return [{"id": q.id, "name": q.name, "team": q.team_id, "pos": q.position, "age": q.age,
+                 "ovr": q.overall, "score": round(max(0, 1000 - dist(q) * 12))} for q in best]
 
     def player(self, pid, **_):
         lg = self.lg
@@ -264,38 +306,41 @@ class GameAPI:
         if p is None:
             raise ApiError("Jogador não encontrado.", 404)
         team = lg.teams.get(p.team_id) if p.team_id else None
+        retired = p in (getattr(lg, "retired", []) or [])
 
-        seasons: List[Dict[str, Any]] = []
-        # temporadas reais (Basketball-Reference style: uma linha por time + TOT)
-        for row in getattr(p, "career", None) or []:
-            v = row["v"]
-            keys = ("gp", "gs", "min", "fgm", "fga", "tpm", "tpa", "ftm", "fta",
-                    "orb", "drb", "ast", "stl", "blk", "tov", "pf", "pts")
-            line = dict(zip(keys, v))
-            line["reb"] = round(line["orb"] + line["drb"], 1)
-            seasons.append({"season": row["s"], "team": row["t"], "source": "real", **line})
-        # temporadas simuladas já encerradas
+        regular = self._real_rows(getattr(p, "career", None))
+        playoffs = self._real_rows(getattr(p, "real_playoffs", None))
+        highs, series, ranks = [], [], []
         for h in getattr(p, "history", None) or []:
-            gp = h["gp"] or 1
-            seasons.append({
-                "season": h["season"], "team": h["team"], "source": "sim", "age": h.get("age"),
-                "playoffs": h.get("playoffs"), "champion": h.get("champion"),
-                "gp": h["gp"], "gs": None, "orb": None, "drb": None, "pf": None,
-                **{k: round(h[k] / gp, 2) for k in ("min", "fgm", "fga", "tpm", "tpa", "ftm", "fta",
-                                                    "reb", "ast", "stl", "blk", "tov", "pts")},
-            })
-        # temporada simulada em andamento
-        st = p.season_stats
-        if st["gp"] > 0:
-            gp = st["gp"]
-            seasons.append({
-                "season": lg.season_label, "team": p.team_id or "FA", "source": "sim", "current": True,
-                "age": p.age, "gp": gp, "gs": None, "orb": None, "drb": None, "pf": None,
-                **{k: round(st[k] / gp, 2) for k in ("min", "fgm", "fga", "tpm", "tpa", "ftm", "fta",
-                                                     "reb", "ast", "stl", "blk", "tov", "pts")},
-            })
+            extra = {"age": h.get("age"), "champion": h.get("champion")}
+            if h.get("gp"):
+                regular.append(self._sim_row(h["season"], h["team"], h, **extra))
+            if h.get("po"):
+                playoffs.append(self._sim_row(h["season"], h["team"], h["po"], **extra))
+            if h.get("highs"):
+                highs.append({"season": h["season"], "team": h["team"], **h["highs"]})
+            if h.get("series"):
+                series.append({"season": h["season"], "team": h["team"], "series": h["series"],
+                               "champion": h.get("champion")})
+            for stat, rank in (h.get("ranks") or {}).items():
+                ranks.append({"season": h["season"], "stat": stat, "rank": rank})
 
-        # log de jogos da temporada simulada atual
+        # temporada em andamento
+        st = p.season_stats
+        po = getattr(p, "playoff_stats", None) or {}
+        if st.get("gp"):
+            regular.append(self._sim_row(lg.season_label, p.team_id or "FA", st, age=p.age, current=True))
+        if po.get("gp"):
+            playoffs.append(self._sim_row(lg.season_label, p.team_id or "FA", po, age=p.age, current=True))
+            if p.team_id:
+                series.append({"season": lg.season_label, "team": p.team_id,
+                               "series": lg.series_for(p.team_id), "current": True,
+                               "champion": lg.champions.get(lg.season) == p.team_id})
+        cur_highs = lg.game_highs().get(p.id) if lg.results else None
+        if cur_highs:
+            highs.append({"season": lg.season_label, "team": p.team_id or "FA", "current": True, **cur_highs})
+
+        # log de jogos da temporada atual
         gamelog = []
         for idx, g in enumerate(lg.results):
             for team_id, lines in g.box.items():
@@ -303,20 +348,35 @@ class GameAPI:
                 if line is None:
                     continue
                 home = team_id == g.home
-                opp = g.away if home else g.home
                 my, their = (g.home_score, g.away_score) if home else (g.away_score, g.home_score)
-                gamelog.append({"idx": idx, "team": team_id, "opp": opp, "home": home,
+                gamelog.append({"idx": idx, "team": team_id, "opp": g.away if home else g.home, "home": home,
                                 "won": g.winner == team_id, "score": f"{my}-{their}",
                                 "playoff": g.playoff, **line})
 
+        awards = [{"season": a["season"], "award": a["award"], "source": "real"}
+                  for a in getattr(p, "real_awards", None) or []]
+        awards += [{"season": a["season"], "award": a["award"], "source": "sim"}
+                   for a in getattr(p, "sim_awards", None) or []]
+        txs = [t for t in getattr(lg, "transactions", None) or [] if p.id in t["pids"]]
+        contract = [{"season": f"{lg.season + i}-{(lg.season + i + 1) % 100:02d}", "salary": p.contract.salary}
+                    for i in range(max(p.contract.years, 0))] if not retired else []
+
         return {
             **player_json(p),
-            "team_name": team.full_name if team else "Agente livre",
-            "real": bool(getattr(lg, "real", False)) and bool(getattr(p, "career", None) or getattr(p, "bio", None)),
+            "team_name": team.full_name if team else ("Aposentado" if retired else "Agente livre"),
+            "retired": retired,
             "bio": getattr(p, "bio", None) or {},
             "season_label": lg.season_label,
-            "seasons": seasons,
+            "regular": regular,
+            "playoffs": playoffs,
             "gamelog": gamelog,
+            "highs": highs,
+            "series": series,
+            "ranks": ranks,
+            "awards": awards,
+            "transactions": txs,
+            "contract": contract,
+            "similar": self._similar(p),
         }
 
     def free_agents(self, **_):

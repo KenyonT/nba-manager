@@ -37,6 +37,10 @@ from nba_manager.models import Contract, Player  # noqa: E402
 OUT = ROOT / "nba_manager" / "real_rosters.json"
 ROSTER_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/{tid}/roster"
 STATS_URL = "https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{pid}/stats"
+PLAYOFF_STATS_URL = STATS_URL + "?seasontype=3"
+ATHLETE_URL = "https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{pid}"
+AWARDS_URL = "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/athletes/{pid}/awards?limit=200"
+AWARD_URL = "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/seasons/{season}/awards/{aid}"
 
 # id da ESPN -> sigla usada no jogo
 ESPN_TEAMS = {
@@ -48,6 +52,45 @@ ESPN_TEAMS = {
 
 SEASON_WEIGHTS = [1.0, 0.7, 0.35]  # temporada atual, anterior, retrasada
 RATING_KEYS = ("three", "mid", "inside", "passing", "rebounding", "defense", "athleticism")
+
+
+def fetch_extract(url: str, cache: Optional[Path], key: str, pick) -> dict:
+    """Baixa um JSON grande e guarda no cache só o pedaço que interessa."""
+    if cache:
+        f = cache / f"{key}.json"
+        if f.exists():
+            return json.loads(f.read_text())
+    data = pick(fetch_json(url, None, key))
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / f"{key}.json").write_text(json.dumps(data))
+    return data
+
+
+def season_label(end_year: int) -> str:
+    return f"{end_year - 1}-{end_year % 100:02d}"
+
+
+_AWARD_NAMES: Dict[str, str] = {}
+
+
+def award_list(pid: str, cache: Optional[Path]) -> List[dict]:
+    """Prêmios da carreira: [{"season": "2015-16", "award": "MVP"}, ...]."""
+    import re
+    refs = fetch_extract(AWARDS_URL.format(pid=pid), cache, f"awards_{pid}",
+                         lambda d: [it.get("$ref", "") for it in d.get("items", [])])
+    out = []
+    for ref in refs:
+        m = re.search(r"seasons/(\d+)/awards/(\d+)", ref)
+        if not m:
+            continue
+        season, aid = m.group(1), m.group(2)
+        if aid not in _AWARD_NAMES:
+            info = fetch_extract(AWARD_URL.format(season=season, aid=aid), cache, f"award_{aid}",
+                                 lambda d: {"name": d.get("name")})
+            _AWARD_NAMES[aid] = info.get("name") or f"Prêmio {aid}"
+        out.append({"season": season_label(int(season)), "award": _AWARD_NAMES[aid]})
+    return sorted(out, key=lambda a: a["season"])
 
 
 def fetch_json(url: str, cache: Optional[Path], key: str) -> dict:
@@ -149,6 +192,13 @@ def career_rows(stats_json: dict) -> List[dict]:
         team = ESPN_TEAMS.get(int(tid), "?") if tid else "TOT"
         rows.append({"s": st.get("season", {}).get("displayName", "?"), "t": team, "v": vals})
     return rows
+
+
+def athlete_extra(pid: str, cache: Optional[Path]) -> dict:
+    def pick(d):
+        ath = d.get("athlete") or {}
+        return {"draft": ath.get("displayDraft"), "debut": ath.get("debutYear")}
+    return fetch_extract(ATHLETE_URL.format(pid=pid), cache, f"athlete_{pid}", pick)
 
 
 def bio_of(a: dict) -> dict:
@@ -277,6 +327,11 @@ def build(cache: Optional[Path]) -> dict:
         athletes = roster.get("athletes", [])
         for a in athletes:
             stats = fetch_json(STATS_URL.format(pid=a["id"]), cache, f"stats_{a['id']}")
+            po_stats = fetch_extract(PLAYOFF_STATS_URL.format(pid=a["id"]), cache, f"po_{a['id']}",
+                                     lambda d: {"categories": [c for c in d.get("categories", [])
+                                                               if c.get("name") == "averages"]})
+            extra = athlete_extra(a["id"], cache)
+            awards = award_list(a["id"], cache)
             s = blend(season_lines(stats))
             height = float(a.get("height") or 78)
             age = int(a.get("age") or 25)
@@ -301,8 +356,10 @@ def build(cache: Optional[Path]) -> dict:
                 "ratings": ratings, "potential": max(potential, overall),
                 "salary": round(salary / 1e6, 1) if salary else None,
                 "years": int(years) if years else None,
-                "bio": bio_of(a),
+                "bio": {**bio_of(a), **extra},
                 "career": career_rows(stats),
+                "playoffs": career_rows(po_stats),
+                "awards": awards,
             })
         print(f"{abbr}: {len(athletes)} jogadores", file=sys.stderr)
     out.sort(key=lambda x: (x["team"], -ovr(x["pos"], x["ratings"])))

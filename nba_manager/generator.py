@@ -128,6 +128,8 @@ def load_real_league() -> Dict[str, Team]:
             id=next(_ids), name=row["name"], position=row["pos"], age=row["age"],
             ratings=dict(row["ratings"]), potential=row["potential"], contract=Contract(0, 0),
             team_id=team.id, bio=row.get("bio") or {}, career=row.get("career") or [],
+            real_playoffs=row.get("playoffs") or [], real_awards=row.get("awards") or [],
+            rookie=(row.get("bio") or {}).get("experience") == 0,
         )
         salary = row.get("salary")
         if salary is None:  # contrato não informado: two-way/mínimo ou estimativa
