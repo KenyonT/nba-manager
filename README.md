@@ -93,3 +93,24 @@ python3 -m pytest
 - Química, moral e negociação de contratos
 - Prêmios (MVP, Calouro do Ano) e histórico de temporadas
 - Vários saves e exportar/importar save
+
+## Dados do Basketball-Reference (opcional, só local)
+
+A página de cada jogador pode mostrar os dados completos do
+[Basketball-Reference](https://www.basketball-reference.com) (foto, mão de arremesso,
+ensino médio, parentes, All-Star, estatísticas avançadas reais, séries de playoff,
+carreiras parecidas, contrato e salários). Esses dados **não** vão para o GitHub
+nem para o site público: ficam num arquivo na sua máquina.
+
+```bash
+python3 scripts/fetch_bbref.py
+```
+
+O script espera alguns segundos entre cada página (o site bloqueia quem passa de
+~20 acessos por minuto), então leva uns 35 minutos. Ele guarda tudo em cache em
+`.bbref_cache/`: se for interrompido, é só rodar de novo. Depois, jogue pela
+versão local:
+
+```bash
+python3 -m nba_manager.web.app
+```

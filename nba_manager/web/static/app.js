@@ -604,6 +604,63 @@ function bling(awards) {
   }).join("");
 }
 
+
+// ---------- dados do Basketball-Reference (só na versão local, se scripts/fetch_bbref.py foi rodado)
+const BB_TABLE = { pergame: "per_game_stats", totals: "totals_stats", per36: "per_minute_stats", per100: "per_poss", advanced: "advanced", shooting: "shooting" };
+const BB_HIDE = new Set(["comp_name_abbr", "lg_id", "league"]);
+
+function bbTable(t, { linkIds = false } = {}) {
+  if (!t || !t.rows.length) return null;
+  const n = t.cols.length;
+  const keep = t.cols.map((c, i) => [c, i]).filter(([c]) => !BB_HIDE.has(c[0]));
+  const left = new Set(["year_id", "season", "team_name_abbr", "team", "team_id", "pos", "player", "awards", "ps_round", "opp_name_abbr", "series_result", "team_name"]);
+  const cell = (r, c, i) => {
+    let v = esc(r[i] ?? "");
+    if (linkIds && c[0] === "player" && typeof r[r.length - 1] === "string" && r.length > n) v = `<span>${v}</span>`;
+    return `<td class="${left.has(c[0]) ? "l" : ""}">${v}</td>`;
+  };
+  const line = (r, cls = "") => `<tr class="${cls} ${r[n] === 1 ? "partial" : ""}">${keep.map(([c, i]) => cell(r, c, i)).join("")}</tr>`;
+  return `<div class="table-wrap"><table class="stats bb">
+    <tr>${keep.map(([c]) => `<th class="${left.has(c[0]) ? "l" : ""}" title="${esc(c[2] || "")}">${esc(c[1])}</th>`).join("")}</tr>
+    ${t.rows.map((r) => line(r)).join("")}${t.foot.map((r) => line(r, "career")).join("")}</table></div>`;
+}
+
+const simOnly = (pl) => ({ ...pl, regular: pl.regular.filter((r) => r.source === "sim"), playoffs: pl.playoffs.filter((r) => r.source === "sim") });
+
+function statsBlock(pl, tab, kind) {
+  if (!pl.bbref) return seasonTable(pl, tab, kind);
+  const t = pl.bbref.tables[BB_TABLE[tab] + (kind === "playoffs" ? "_post" : "")];
+  const real = bbTable(t) || `<p class="muted">${kind === "playoffs" ? "Nunca jogou playoffs." : "Sem dados."}</p>`;
+  const sim = simOnly(pl);
+  const simRows = sim[kind].length && tab !== "shooting"
+    ? `<h4 class="sub">No simulador <span class="tag sim">SIM</span></h4>${seasonTable(sim, tab, kind)}` : "";
+  return real + simRows;
+}
+
+function highsBlock(pl, kind) {
+  if (!pl.bbref) return highsTable(pl, kind);
+  const t = bbTable(pl.bbref.tables[kind === "playoffs" ? "highs-playoffs" : "highs-reg-season"]);
+  const simHas = pl.highs.some((h) => h[kind === "playoffs" ? "po" : "reg"]);
+  return (t || '<p class="muted">Sem dados.</p>') + (simHas ? `<h4 class="sub">No simulador <span class="tag sim">SIM</span></h4>${highsTable(pl, kind)}` : "");
+}
+
+function bbBling(meta) {
+  return (meta.bling || []).map((x) => `<span class="bling ${/champ$/i.test(x.text) && !/scoring|assist|rebound|steal|block/i.test(x.text) ? "gold" : ""}" title="${esc(x.tip)}">${esc(x.text)}</span>`).join("");
+}
+
+function bbHeader(pl, m) {
+  const row = (label, v) => (v ? `<p><b>${label}:</b> ${esc(v)}</p>` : "");
+  return `
+    ${m.pronunciation ? `<p class="muted">Pronúncia: ${esc(m.pronunciation)}</p>` : ""}
+    ${m.nicknames ? `<p class="muted">(${esc(m.nicknames)})</p>` : ""}
+    <p><b>Posição:</b> ${esc(m.position || pl.pos)}${m.shoots ? ` ▪ <b>Arremessa com a:</b> ${m.shoots === "Right" ? "direita" : m.shoots === "Left" ? "esquerda" : esc(m.shoots)}` : ""}</p>
+    ${m.size ? `<p>${esc(m.size)}</p>` : ""}
+    <p><b>Time:</b> ${pl.team ? `<a class="team-link" data-team="${pl.team}">${esc(pl.team_name)}</a>` : esc(pl.team_name)}</p>
+    ${row("Nascimento", m.born_text)}${row("Universidade", m.college)}${row("Ensino médio", m.high_school)}
+    ${row("Draft", m.draft)}${row("Estreia na NBA", m.debut)}${row("Experiência", m.experience)}
+    ${row("Parentes", m.relatives)}${row("Hall da Fama", m.hall_of_fame)}`;
+}
+
 VIEWS.player = async (id) => {
   const pl = await api(`api/player/${id}`);
   const b = pl.bio || {};
@@ -647,23 +704,25 @@ VIEWS.player = async (id) => {
     <div class="player-top"><button class="btn small ghost" id="back-btn">← Voltar</button>
       <nav class="jump">${[["s-stats", "Estatísticas"], ["s-highs", "Recordes"], ["s-series", "Playoffs"], ["s-similar", "Parecidos"], ["s-honors", "Prêmios"], ["s-tx", "Transações"], ["s-salary", "Salários"]].map(([i, l]) => `<a data-jump="${i}">${l}</a>`).join("")}</nav></div>
     <div class="card player-head">
-      <div class="avatar">${b.jersey ? `<span class="jersey">#${esc(b.jersey)}</span>` : ""}<span>${esc(initials)}</span></div>
+      ${pl.bbref?.meta?.photo ? `<img class="headshot" src="${esc(pl.bbref.meta.photo)}" alt="" referrerpolicy="no-referrer">` : ""}
+      <div class="avatar ${pl.bbref?.meta?.photo ? "hidden" : ""}">${b.jersey ? `<span class="jersey">#${esc(b.jersey)}</span>` : ""}<span>${esc(initials)}</span></div>
       <div class="bio">
         <h1>${esc(pl.name)}</h1>
-        <p><b>Posição:</b> ${POS_NAMES[pl.pos] || pl.pos} (${pl.pos})${b.jersey ? ` ▪ <b>Camisa:</b> ${esc(b.jersey)}` : ""}</p>
+        ${pl.bbref ? bbHeader(pl, pl.bbref.meta) : `<p><b>Posição:</b> ${POS_NAMES[pl.pos] || pl.pos} (${pl.pos})${b.jersey ? ` ▪ <b>Camisa:</b> ${esc(b.jersey)}` : ""}</p>
         ${b.height ? `<p>${esc(b.height)}, ${esc(b.weight || "")} <span class="muted">(${cm ? (cm / 100).toFixed(2).replace(".", ",") + " m" : ""}${kg ? `, ${kg} kg` : ""})</span></p>` : ""}
         <p><b>Time:</b> ${pl.team ? `<a class="team-link" data-team="${pl.team}">${esc(pl.team_name)}</a>` : esc(pl.team_name)}</p>
         ${bornTxt ? `<p><b>Nascimento:</b> ${bornTxt}</p>` : `<p><b>Idade:</b> ${pl.age} anos</p>`}
         ${"college" in b ? `<p><b>Universidade:</b> ${esc(b.college || "—")}</p>` : ""}
         ${draft ? `<p><b>Draft:</b> ${draft}</p>` : ""}
         ${debut ? `<p><b>Estreia na NBA:</b> ${debut}</p>` : ""}
-        ${b.experience != null ? `<p><b>Experiência:</b> ${b.experience ? `${b.experience} temporada${b.experience > 1 ? "s" : ""}` : "calouro"}</p>` : ""}
+        ${b.experience != null ? `<p><b>Experiência:</b> ${b.experience ? `${b.experience} temporada${b.experience > 1 ? "s" : ""}` : "calouro"}</p>` : ""}`}
         ${pl.retired ? "" : `<p><b>Contrato:</b> ${money(pl.salary)} por temporada · ${pl.years} ano${pl.years > 1 ? "s" : ""} restante${pl.years > 1 ? "s" : ""}</p>`}
         ${pl.injured ? `<p class="L">🚑 Lesionado: fora por ${pl.injured} jogo(s)</p>` : ""}
       </div>
       <div class="ovr-box"><div class="label">OVR</div><div class="big">${rcell(pl.ovr)}</div><div class="label">POT</div><div>${rcell(pl.pot)}</div></div>
     </div>
-    ${pl.awards.length ? `<div class="bling-row">${bling(pl.awards)}</div>` : ""}
+    ${pl.bbref ? `<div class="bling-row">${bbBling(pl.bbref.meta)}${bling(pl.awards.filter((a) => a.source === "sim"))}</div>`
+      : pl.awards.length ? `<div class="bling-row">${bling(pl.awards)}</div>` : ""}
 
     ${(cur || career) ? `<div class="card summary">${sumCol(`${pl.season_label} (simulada)`, cur)}${sumCol(realRows.length ? "Carreira NBA" : "Carreira", career)}</div>` : ""}
 
@@ -679,26 +738,27 @@ VIEWS.player = async (id) => {
       </div>
     </div>
 
-    ${section("s-stats", "Estatísticas", `<div id="season-table">${seasonTable(pl, tab, kind)}</div>
-      <p class="muted small-note">Temporadas reais: dados da ESPN. <span class="tag sim">SIM</span> = temporada simulada no jogo.
+    ${section("s-stats", "Estatísticas", `<div id="season-table">${statsBlock(pl, tab, kind)}</div>
+      <p class="muted small-note">Temporadas reais: ${pl.bbref ? "Basketball-Reference (arquivo local, uso pessoal)" : "dados da ESPN"}. <span class="tag sim">SIM</span> = temporada simulada no jogo.
       "Por 100 posses" das temporadas reais é estimado (ritmo de ${PACE_EST} posses por jogo).</p>`,
       `<div class="tabs">
         <span class="seg">${["regular", "playoffs"].map((k) => `<button class="tab ${k === kind ? "active" : ""}" data-kind="${k}">${k === "regular" ? "Temporada regular" : "Playoffs"}</button>`).join("")}</span>
-        ${Object.entries(STAT_TABS).map(([k, l]) => `<button class="tab ${k === tab ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>`)}
+        ${Object.entries(pl.bbref ? { ...STAT_TABS, shooting: "Arremessos" } : STAT_TABS).map(([k, l]) => `<button class="tab ${k === tab ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>`)}
 
-    ${section("s-highs", "Recordes em jogos", `<div id="highs-table">${highsTable(pl, kind)}</div>`)}
+    ${section("s-highs", "Recordes em jogos", `<div id="highs-table">${highsBlock(pl, kind)}</div>`)}
 
-    ${section("s-series", "Séries de playoffs", pl.series.length ? `<div class="table-wrap"><table>
+    ${section("s-series", "Séries de playoffs", (pl.bbref && bbTable(pl.bbref.tables["playoffs_series"]) ? bbTable(pl.bbref.tables["playoffs_series"]) + '<h4 class="sub">No simulador <span class="tag sim">SIM</span></h4>' : "") + (pl.series.length ? `<div class="table-wrap"><table>
         <tr><th class="l">Temp.</th><th class="l">Time</th><th class="l">Rodada</th><th class="l">Adversário</th><th class="l">Resultado</th></tr>
         ${pl.series.slice().reverse().flatMap((s) => s.series.map((x) => `<tr><td class="l">${s.season} <span class="tag sim">SIM</span></td><td class="l">${s.team}</td><td class="l">${x.round}</td><td class="l">${x.opp}</td>
           <td class="l">${x.won == null ? `em andamento (${x.w}-${x.l})` : `<span class="${x.won ? "W" : "L"}">${x.won ? "Venceu" : "Perdeu"}</span> ${x.w}-${x.l}`}${x.won && x.round === "Finais da NBA" ? " 🏆" : ""}</td></tr>`)).join("")}
-      </table></div>` : '<p class="muted">Nenhuma série de playoff no simulador ainda.</p>')}
+      </table></div>` : '<p class="muted">Nenhuma série de playoff no simulador ainda.</p>'))}
 
-    ${section("s-similar", "Jogadores parecidos", `<p class="muted small-note" style="margin-top:0">Perfil de atributos, idade e posição mais próximos na liga atual.</p>
+    ${section("s-similar", "Jogadores parecidos", (pl.bbref && bbTable(pl.bbref.tables["sims-career"]) ? `<h4 class="sub">Carreiras parecidas (Basketball-Reference)</h4>${bbTable(pl.bbref.tables["sims-career"])}<h4 class="sub">Na liga do simulador</h4>` : "") + `<p class="muted small-note" style="margin-top:0">Perfil de atributos, idade e posição mais próximos na liga atual.</p>
       <div class="table-wrap"><table><tr><th class="l">Jogador</th><th class="l">Time</th><th>Pos</th><th>Idade</th><th>OVR</th><th>Semelhança</th></tr>
       ${pl.similar.map((q) => `<tr><td class="l name">${plink(q.id, q.name)}</td><td class="l">${q.team || "FA"}</td><td>${q.pos}</td><td>${q.age}</td><td>${rcell(q.ovr)}</td><td>${q.score}</td></tr>`).join("")}</table></div>`)}
 
     ${section("s-honors", "Prêmios, rankings e honrarias", honors ? `<ul class="honors">${honors}</ul>` : '<p class="muted">Nenhum prêmio ainda.</p>')}
+    ${pl.bbref && pl.bbref.tables["all_star"] ? section("s-allstar", "All-Star Games", bbTable(pl.bbref.tables["all_star"])) : ""}
 
     ${section("s-tx", "Transações", pl.transactions.length ? `<ul class="honors">${pl.transactions.slice().reverse().map((t) => `<li><b>${t.season}</b>${t.phase === "offseason" ? " (offseason)" : t.day ? ` (dia ${t.day})` : ""}: ${esc(t.text)}</li>`).join("")}</ul>`
       : '<p class="muted">Nenhuma transação registrada no simulador.</p>')}
@@ -707,11 +767,16 @@ VIEWS.player = async (id) => {
         <tr><th class="l">Temporada</th><th class="l">Time</th><th>Salário</th></tr>
         ${pl.contract.map((c) => `<tr><td class="l">${c.season}</td><td class="l">${pl.team || "—"}</td><td>${money(c.salary)}</td></tr>`).join("")}
         <tr class="career"><td class="l">Total</td><td></td><td>${money(pl.contract.reduce((a, c) => a + c.salary, 0))}</td></tr></table></div>`
-      : '<p class="muted">Sem contrato.</p>')}`;
+      : '<p class="muted">Sem contrato.</p>')
+      + (pl.bbref?.contract ? `<h4 class="sub">Contrato real (Basketball-Reference)</h4><div class="table-wrap"><table>
+          <tr>${pl.bbref.contract.head.map((h, i) => `<th class="${i ? "" : "l"}">${esc(h)}</th>`).join("")}</tr>
+          ${pl.bbref.contract.rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i ? "" : "l"}">${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>
+          ${pl.bbref.contract.notes.length ? `<ul class="muted small-note">${pl.bbref.contract.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}` : "")
+      + (pl.bbref && bbTable(pl.bbref.tables["all_salaries"]) ? `<h4 class="sub">Salários na carreira</h4>${bbTable(pl.bbref.tables["all_salaries"])}` : "")}`;
 
   const redraw = () => {
-    $("#season-table").innerHTML = seasonTable(pl, tab, kind);
-    $("#highs-table").innerHTML = highsTable(pl, kind);
+    $("#season-table").innerHTML = statsBlock(pl, tab, kind);
+    $("#highs-table").innerHTML = highsBlock(pl, kind);
     $$("[data-tab]").forEach((x) => x.classList.toggle("active", x.dataset.tab === tab));
     $$("[data-kind]").forEach((x) => x.classList.toggle("active", x.dataset.kind === kind));
   };

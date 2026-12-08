@@ -11,7 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "nba_manager"
 STATIC = PKG / "web" / "static"
-SKIP = {"web/app.py", "__main__.py", "web/__main__.py", "cli.py"}  # só o necessário no navegador
+SKIP = {"web/app.py", "__main__.py", "web/__main__.py", "cli.py",
+        "bbref_data.json"}  # só o necessário no navegador; dados do Basketball-Reference nunca vão pro site
 
 
 def build(out: Path) -> None:

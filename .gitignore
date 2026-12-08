@@ -5,3 +5,7 @@ __pycache__/
 .venv/
 *.pkl
 _site/
+
+# dados do Basketball-Reference: só para uso local, não publicar
+nba_manager/bbref_data.json
+.bbref_cache/

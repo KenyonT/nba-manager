@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,6 +15,20 @@ from ..data import ROSTER_MIN, TEAMS
 from ..engine import GameResult
 from ..league import League
 from ..models import Player, Team
+
+# Dados do Basketball-Reference baixados por scripts/fetch_bbref.py: só existem na
+# máquina de quem rodou o script (o arquivo não é versionado nem vai para o site).
+BBREF_FILE = Path(__file__).resolve().parent.parent / "bbref_data.json"
+_bbref_cache: Dict[str, Any] = {}
+
+
+def bbref_for(name: str) -> Optional[Dict[str, Any]]:
+    if "players" not in _bbref_cache:
+        try:
+            _bbref_cache["players"] = json.loads(BBREF_FILE.read_text(encoding="utf-8")).get("players", {})
+        except (OSError, ValueError):
+            _bbref_cache["players"] = {}
+    return _bbref_cache["players"].get(name)
 
 ROUND_NAMES = ["1ª rodada", "Semifinais de conferência", "Finais de conferência", "Finais da NBA"]
 
@@ -377,6 +392,7 @@ class GameAPI:
             "transactions": txs,
             "contract": contract,
             "similar": self._similar(p),
+            "bbref": bbref_for(p.name),
         }
 
     def free_agents(self, **_):
