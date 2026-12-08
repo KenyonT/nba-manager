@@ -10,7 +10,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
-from ..data import LUXURY_TAX, ROSTER_MAX, ROSTER_MIN, SALARY_CAP, TEAMS
+from ..data import ROSTER_MIN, TEAMS
 from ..engine import GameResult
 from ..league import League
 from ..models import Player, Team
@@ -70,6 +70,24 @@ def game_json(idx: int, g: GameResult, box: bool = False) -> Dict[str, Any]:
             for team_id, lines in g.box.items()
         }
     return data
+
+
+_STARS_CACHE: Optional[Dict[str, List[Dict[str, Any]]]] = None
+
+
+def _real_stars() -> Dict[str, List[Dict[str, Any]]]:
+    """Os 3 melhores jogadores reais de cada time (para a tela de escolha)."""
+    global _STARS_CACHE
+    if _STARS_CACHE is None:
+        from ..generator import REAL_ROSTERS_FILE
+        from ..models import Contract
+        data = json.loads(REAL_ROSTERS_FILE.read_text(encoding="utf-8"))
+        by_team: Dict[str, List[Dict[str, Any]]] = {}
+        for row in data["players"]:
+            p = Player(0, row["name"], row["pos"], row["age"], row["ratings"], 0, Contract(0, 0))
+            by_team.setdefault(row["team"], []).append({"name": row["name"], "ovr": p.overall})
+        _STARS_CACHE = {t: sorted(ps, key=lambda x: -x["ovr"])[:3] for t, ps in by_team.items()}
+    return _STARS_CACHE
 
 
 # ------------------------------------------------------------------ API
@@ -141,17 +159,20 @@ class GameAPI:
         me = lg.my_team
         conf = lg.standings(me.conference)
         return {
-            "season": lg.season, "day": lg.day, "days": len(lg.schedule), "phase": lg.phase,
+            "season": lg.season, "season_label": lg.season_label, "real": bool(getattr(lg, "real", False)),
+            "day": lg.day, "days": len(lg.schedule), "phase": lg.phase,
             "user_team": team_json(me),
             "conf_rank": conf.index(me) + 1,
             "champions": {str(k): v for k, v in lg.champions.items()},
             "news": list(reversed(lg.news[-15:])),
-            "rules": {"cap": SALARY_CAP, "tax": LUXURY_TAX, "roster_min": ROSTER_MIN, "roster_max": ROSTER_MAX},
+            "rules": {"cap": lg.cap, "tax": lg.tax, "roster_min": ROSTER_MIN, "roster_max": lg.roster_max},
         }
 
     # ---------- rotas
     def franchises(self, **_):
-        return [{"id": a, "city": c, "name": n, "conference": conf, "division": d}
+        stars = _real_stars()
+        return [{"id": a, "city": c, "name": n, "conference": conf, "division": d,
+                 "stars": stars.get(a, [])}
                 for a, c, n, conf, d in TEAMS]
 
     def state(self, **_):
@@ -164,7 +185,8 @@ class GameAPI:
         if team not in {t[0] for t in TEAMS}:
             raise ApiError("Time inválido.")
         seed = body.get("seed")
-        self.league_obj = League.new(team, seed=int(seed) if seed not in (None, "") else None)
+        self.league_obj = League.new(team, seed=int(seed) if seed not in (None, "") else None,
+                                     real=bool(body.get("real", True)))
         self._save()
         return self.summary()
 

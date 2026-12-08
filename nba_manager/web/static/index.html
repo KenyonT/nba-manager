@@ -13,6 +13,10 @@
     <div class="setup-card">
       <h1><span class="ball">🏀</span> NBA Manager</h1>
       <p class="muted">Escolha sua franquia e assuma o cargo de General Manager.</p>
+      <div class="mode-pick">
+        <label class="mode"><input type="radio" name="mode" value="real" checked> <span><b>Elencos reais 2026-27</b><small>Jogadores atuais da NBA, notas calculadas das estatísticas reais</small></span></label>
+        <label class="mode"><input type="radio" name="mode" value="fict"> <span><b>Liga fictícia</b><small>Jogadores gerados aleatoriamente, liga diferente a cada jogo</small></span></label>
+      </div>
       <div class="conf-pick" id="franchise-list"></div>
       <div class="setup-actions">
         <label>Semente (opcional) <input id="seed" type="number" placeholder="aleatória"></label>

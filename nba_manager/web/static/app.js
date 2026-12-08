@@ -115,18 +115,27 @@ async function showSetup() {
   let chosen = null;
   const byConf = { Leste: [], Oeste: [] };
   list.forEach((f) => byConf[f.conference].push(f));
-  $("#franchise-list").innerHTML = Object.entries(byConf).map(([conf, teams]) => `
-    <div><h3>Conferência ${conf}</h3><div class="franchise-grid">
-      ${teams.map((f) => `<button class="franchise" data-id="${f.id}"><b>${f.id}</b><span>${esc(f.city)} ${esc(f.name)}</span></button>`).join("")}
-    </div></div>`).join("");
-  $$(".franchise").forEach((b) => b.onclick = () => {
-    $$(".franchise").forEach((x) => x.classList.remove("selected"));
-    b.classList.add("selected");
-    chosen = b.dataset.id;
-    $("#start-btn").disabled = false;
-  });
+  const isReal = () => $("input[name=mode]:checked").value === "real";
+  const renderList = () => {
+    $("#franchise-list").innerHTML = Object.entries(byConf).map(([conf, teams]) => `
+      <div><h3>Conferência ${conf}</h3><div class="franchise-grid">
+        ${teams.map((f) => `<button class="franchise ${f.id === chosen ? "selected" : ""}" data-id="${f.id}"><b>${f.id}</b><span>${esc(f.city)} ${esc(f.name)}</span>
+          ${isReal() && f.stars.length ? `<span class="stars">${f.stars.map((p) => `${esc(p.name)} ${p.ovr}`).join("<br>")}</span>` : ""}</button>`).join("")}
+      </div></div>`).join("");
+    bindFranchises();
+  };
+  function bindFranchises() {
+    $$(".franchise").forEach((b) => b.onclick = () => {
+      $$(".franchise").forEach((x) => x.classList.remove("selected"));
+      b.classList.add("selected");
+      chosen = b.dataset.id;
+      $("#start-btn").disabled = false;
+    });
+  }
+  $$("input[name=mode]").forEach((r) => (r.onchange = renderList));
+  renderList();
   $("#start-btn").onclick = async () => {
-    STATE = await api("api/new", { team: chosen, seed: $("#seed").value });
+    STATE = await api("api/new", { team: chosen, seed: $("#seed").value, real: isReal() });
     STATE.active = true;
     startGame();
   };
@@ -150,7 +159,7 @@ function renderShell() {
   const phaseName = { regular: "Temporada regular", playoffs: "Playoffs", offseason: "Offseason" }[s.phase];
   const progress = s.phase === "regular" ? (100 * s.day / s.days) : 100;
   $("#phase-info").innerHTML = `
-    <div class="phase-title">Temporada ${s.season} · ${phaseName}${s.phase === "regular" ? ` — dia ${s.day}/${s.days}` : ""}</div>
+    <div class="phase-title">Temporada ${s.season_label} · ${phaseName}${s.phase === "regular" ? ` — dia ${s.day}/${s.days}` : ""}</div>
     <div class="progress"><div style="width:${progress}%"></div></div>`;
   const off = s.phase === "offseason";
   $$("[data-sim]").forEach((b) => b.classList.toggle("hidden", off));
@@ -390,7 +399,7 @@ const VIEWS = {
     }
     const champ = STATE.champions[STATE.season];
     $("#view").innerHTML = `
-      ${champ ? `<div class="card champion">🏆 <b>${champ}</b> campeão de ${STATE.season}!</div>` : ""}
+      ${champ ? `<div class="card champion">🏆 <b>${champ}</b> campeão de ${STATE.season_label}!</div>` : ""}
       <div class="card"><div class="bracket">${rounds.map((r) => `
         <div><h3>${r.name}</h3>${r.series.map((s) => `
           <div class="series">

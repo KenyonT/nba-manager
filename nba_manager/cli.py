@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 from typing import List
 
-from .data import LUXURY_TAX, SALARY_CAP
 from .engine import GameResult
 from .league import League
 from .models import Player, Team
@@ -27,10 +26,10 @@ def ask_int(prompt: str) -> int | None:
 
 
 # ---------------------------------------------------------------- telas
-def show_roster(team: Team) -> None:
+def show_roster(team: Team, cap: float = 165.0, tax: float = 201.0) -> None:
     starters = {p.id for p in team.rotation(5)}
     print(f"\n{team.full_name}  ({team.wins}-{team.losses})  "
-          f"Folha: ${team.payroll}M / teto ${SALARY_CAP}M  |  Força: {team.rating:.1f}")
+          f"Folha: ${team.payroll}M / teto ${cap}M  |  Força: {team.rating:.1f}")
     print(f"{'ID':>4}  {'':2} {'Nome':<22}{'Pos':<4}{'Id':>3}{'OVR':>5}{'POT':>5}"
           f"{'3PT':>5}{'MID':>5}{'INS':>5}{'PAS':>5}{'REB':>5}{'DEF':>5}{'ATL':>5}"
           f"{'Salário':>10}{'Anos':>5}{'PPJ':>6}{'RPJ':>5}{'APJ':>5}")
@@ -43,7 +42,7 @@ def show_roster(team: Team) -> None:
               f"{r['defense']:>5}{r['athleticism']:>5}"
               f"{'$' + str(p.contract.salary) + 'M':>10}{p.contract.years:>5}"
               f"{p.per_game('pts'):>6.1f}{p.per_game('reb'):>5.1f}{p.per_game('ast'):>5.1f}")
-    if team.payroll > LUXURY_TAX:
+    if team.payroll > tax:
         print("⚠️  Acima da luxury tax!")
 
 
@@ -105,7 +104,7 @@ def list_free_agents(league: League, n: int = 20) -> None:
 # ---------------------------------------------------------------- ações
 def set_starters(league: League) -> None:
     team = league.my_team
-    show_roster(team)
+    show_roster(team, league.cap, league.tax)
     raw = ask("\nIDs dos 5 titulares separados por espaço (vazio = automático): ")
     if not raw:
         team.starters = []
@@ -125,8 +124,8 @@ def trade_menu(league: League) -> None:
     if other not in league.teams or other == league.user_team:
         print("Time inválido.")
         return
-    show_roster(league.teams[other])
-    show_roster(league.my_team)
+    show_roster(league.teams[other], league.cap, league.tax)
+    show_roster(league.my_team, league.cap, league.tax)
     give = [int(x) for x in ask("IDs que você ENVIA: ").split() if x.isdigit()]
     get = [int(x) for x in ask("IDs que você RECEBE: ").split() if x.isdigit()]
     _, msg = league.propose_trade(give, other, get)
@@ -187,7 +186,7 @@ def main_loop(league: League, save_path: Path) -> None:
         flush_news(league, seen)
         phase = {"regular": f"Temporada regular — dia {league.day}/{len(league.schedule)}",
                  "playoffs": "Playoffs", "offseason": "Offseason"}[league.phase]
-        print(f"\n=== {team.full_name} ({team.wins}-{team.losses}) | {league.season} | {phase} ===")
+        print(f"\n=== {team.full_name} ({team.wins}-{team.losses}) | {league.season_label} | {phase} ===")
         print("[1] Simular  [2] Elenco  [3] Titulares  [4] Classificação  [5] Líderes  "
               "[6] Box score  [7] Mercado  [8] Playoffs  [9] Próxima temporada  "
               "[s] Salvar  [q] Sair")
@@ -197,7 +196,7 @@ def main_loop(league: League, save_path: Path) -> None:
         elif op == "2":
             code = ask("Sigla do time (vazio = o seu): ").upper() or league.user_team
             if code in league.teams:
-                show_roster(league.teams[code])
+                show_roster(league.teams[code], league.cap, league.tax)
         elif op == "3":
             set_starters(league)
         elif op == "4":
@@ -246,6 +245,7 @@ def main(argv: List[str] | None = None) -> None:
     parser.add_argument("--save", type=Path, default=SAVE_DEFAULT, help="arquivo de save")
     parser.add_argument("--seed", type=int, help="semente aleatória para uma nova liga")
     parser.add_argument("--team", help="sigla do seu time (pula a escolha)")
+    parser.add_argument("--ficticio", action="store_true", help="liga com jogadores gerados em vez dos elencos reais")
     args = parser.parse_args(argv)
 
     print("🏀 NBA Manager\n")
@@ -254,7 +254,7 @@ def main(argv: List[str] | None = None) -> None:
         print(f"Save carregado: {league.my_team.full_name}, temporada {league.season}.")
     else:
         team = args.team.upper() if args.team else choose_team()
-        league = League.new(team, seed=args.seed)
+        league = League.new(team, seed=args.seed, real=not args.ficticio)
         print(f"\nBem-vindo, GM do {league.my_team.full_name}!")
     main_loop(league, args.load or args.save)
 

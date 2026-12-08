@@ -8,9 +8,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .data import ROSTER_MAX, ROSTER_MIN, SALARY_CAP
+from .data import (LUXURY_TAX, REAL_LUXURY_TAX, REAL_ROSTER_MAX, REAL_SALARY_CAP, ROSTER_MAX,
+                   ROSTER_MIN, SALARY_CAP)
 from .engine import GameResult, simulate_game
-from .generator import (estimate_salary, reserve_ids_above, generate_draft_class, generate_free_agents,
+from .generator import (estimate_salary, load_real_league, reserve_ids_above, generate_draft_class, generate_free_agents,
                         generate_league)
 from .models import Contract, Player, Team
 
@@ -81,6 +82,7 @@ class League:
     playoff_rounds: List[List[Series]] = field(default_factory=list)
     champions: Dict[int, str] = field(default_factory=dict)
     news: List[str] = field(default_factory=list)
+    real: bool = False  # True = elencos reais da NBA
 
     def __post_init__(self):
         self.rng = random.Random(self.seed)
@@ -91,8 +93,26 @@ class League:
 
     # ------------------------------------------------------------ criação
     @classmethod
-    def new(cls, user_team: str, seed: Optional[int] = None) -> "League":
-        return cls(teams=generate_league(seed), user_team=user_team, seed=seed)
+    def new(cls, user_team: str, seed: Optional[int] = None, real: bool = True) -> "League":
+        teams = load_real_league() if real else generate_league(seed)
+        return cls(teams=teams, user_team=user_team, seed=seed, real=real)
+
+    # regras (dependem do modo; getattr mantém compatibilidade com saves antigos)
+    @property
+    def cap(self) -> float:
+        return REAL_SALARY_CAP if getattr(self, "real", False) else SALARY_CAP
+
+    @property
+    def tax(self) -> float:
+        return REAL_LUXURY_TAX if getattr(self, "real", False) else LUXURY_TAX
+
+    @property
+    def roster_max(self) -> int:
+        return REAL_ROSTER_MAX if getattr(self, "real", False) else ROSTER_MAX
+
+    @property
+    def season_label(self) -> str:
+        return f"{self.season}-{(self.season + 1) % 100:02d}"
 
     @property
     def my_team(self) -> Team:
@@ -217,15 +237,15 @@ class League:
 
     # ------------------------------------------------------------ mercado
     def can_afford(self, team: Team, salary: float) -> bool:
-        return team.payroll + salary <= SALARY_CAP or salary <= 2.0  # contrato mínimo sempre cabe
+        return team.payroll + salary <= self.cap or salary <= 2.0  # contrato mínimo sempre cabe
 
     def sign_free_agent(self, player_id: int, team_id: Optional[str] = None) -> str:
         team = self.teams[team_id or self.user_team]
         fa = next((p for p in self.free_agents if p.id == player_id), None)
         if fa is None:
             return "Jogador não encontrado no mercado."
-        if len(team.roster) >= ROSTER_MAX:
-            return f"Elenco cheio ({ROSTER_MAX} jogadores)."
+        if len(team.roster) >= self.roster_max:
+            return f"Elenco cheio ({self.roster_max} jogadores)."
         if not self.can_afford(team, fa.contract.salary):
             return "Sem espaço no teto salarial."
         self.free_agents.remove(fa)
@@ -263,11 +283,11 @@ class League:
         out_sal = sum(p.contract.salary for p in give)
         in_sal = sum(p.contract.salary for p in get)
         # regra simplificada de equiparação salarial
-        if me.payroll - out_sal + in_sal > SALARY_CAP and in_sal > out_sal * 1.25 + 0.1:
+        if me.payroll - out_sal + in_sal > self.cap and in_sal > out_sal * 1.25 + 0.1:
             return False, "Salários não batem (acima do teto, máx. 125% do que envia)."
-        if len(me.roster) - len(give) + len(get) > ROSTER_MAX or \
-           len(them.roster) - len(get) + len(give) > ROSTER_MAX:
-            return False, "Algum elenco passaria de 15 jogadores."
+        if len(me.roster) - len(give) + len(get) > self.roster_max or \
+           len(them.roster) - len(get) + len(give) > self.roster_max:
+            return False, f"Algum elenco passaria de {self.roster_max} jogadores."
         value_in = sum(self.trade_value(p) for p in give)
         value_out = sum(self.trade_value(p) for p in get)
         if value_in < value_out * 1.05:
@@ -328,7 +348,7 @@ class League:
                     keep = p.overall >= 55 and rng.random() < 0.7
                     if team.id == self.user_team:
                         keep = p.overall >= 50  # o usuário pode dispensar depois
-                    if keep and (team.payroll - p.contract.salary + new_sal) <= SALARY_CAP * 1.2:
+                    if keep and (team.payroll - p.contract.salary + new_sal) <= self.tax * 1.15:
                         p.contract = Contract(new_sal, rng.randint(1, 4))
                         if team.id == self.user_team:
                             report.append(f"{p.name} renovou: ${new_sal}M x {p.contract.years}a.")
@@ -380,7 +400,7 @@ class League:
         return report
 
     def _ai_balance_roster(self, team: Team, is_user: bool = False) -> None:
-        while len(team.roster) > ROSTER_MAX and not is_user:
+        while len(team.roster) > self.roster_max and not is_user:
             worst = min(team.roster, key=lambda p: p.overall + (p.potential - p.overall) * 0.5)
             team.roster.remove(worst)
             worst.team_id = None

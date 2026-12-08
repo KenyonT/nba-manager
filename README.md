@@ -4,7 +4,11 @@ Simulador de gerência (GM) de basquete no estilo NBA, feito em Python puro, jog
 Você assume uma das 30 franquias e cuida do elenco, dos titulares, das contratações, das trocas
 e do draft, temporada após temporada.
 
-> Os jogadores são gerados proceduralmente; só as franquias seguem a estrutura da liga.
+> **Elencos reais 2026-27:** os 30 elencos atuais da NBA (cerca de 530 jogadores, com salários e anos de
+> contrato), importados da API pública da ESPN. As notas de cada jogador são calculadas a partir das
+> estatísticas reais das últimas 3 temporadas. Também existe o modo **liga fictícia**, com jogadores gerados.
+>
+> Para atualizar os elencos (trocas, contratações): `python3 scripts/fetch_real_rosters.py`
 
 ## Como jogar
 
@@ -30,6 +34,7 @@ O jogo é salvo automaticamente em `save.pkl` (use `--save outro.pkl` para mudar
 ```bash
 python3 -m nba_manager                 # nova liga, escolhe o time
 python3 -m nba_manager --team BOS      # já começa com o Boston
+python3 -m nba_manager --ficticio     # liga com jogadores gerados
 python3 -m nba_manager --seed 42       # liga reproduzível
 python3 -m nba_manager --load save.pkl # continua um jogo salvo
 ```
@@ -58,6 +63,7 @@ Ou instale como comando: `pip install -e .` e rode `nba-manager`.
 nba_manager/
   models.py     # Player, Team, Contract
   data.py       # franquias, nomes, regras salariais
+  real_rosters.json  # elencos reais (gerado pelo script de importação)
   generator.py  # geração de liga, agentes livres e classes de draft
   engine.py     # simulação de partidas
   league.py     # calendário, classificação, playoffs, mercado, offseason
@@ -67,6 +73,7 @@ nba_manager/
     app.py      # servidor Flask local
     static/     # página (HTML, CSS, JS)
 scripts/
+  fetch_real_rosters.py # importa elencos reais e calcula as notas
   build_site.py # gera a versão estática (_site/) para o GitHub Pages
 .github/workflows/pages.yml  # testa e publica o site a cada push na main
 tests/          # pytest

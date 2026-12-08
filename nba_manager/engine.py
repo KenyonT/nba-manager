@@ -102,7 +102,7 @@ class GameSim:
                     db[stealer.id]["stl"] += 1
                 return
 
-            shooter = self._pick(offense, lambda p: (p.overall - 35) ** 2)
+            shooter = self._pick(offense, lambda p: max(p.overall - 35, 1) ** 1.3)
             r = shooter.ratings
             # escolha do tipo de arremesso
             w3 = max(2, r["three"] - 40) * 1.5

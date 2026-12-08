@@ -5,7 +5,10 @@ import random
 from itertools import count
 from typing import Dict
 
-from .data import FIRST_NAMES, LAST_NAMES, TEAMS
+import json
+from pathlib import Path
+
+from .data import NAME_POOL_WEIGHTS, NAME_POOLS, TEAMS
 from .models import POSITIONS, RATING_KEYS, Contract, Player, Team
 
 # Perfil médio de cada posição (deslocamento em relação à média)
@@ -26,6 +29,23 @@ def reserve_ids_above(max_id: int) -> None:
     _ids = count(max_id + 1)
 
 
+_used_names: set[str] = set()
+REAL_ROSTERS_FILE = Path(__file__).parent / "real_rosters.json"
+
+
+def random_name(rng: random.Random) -> str:
+    """Nome de jogador gerado, sem repetir nomes já usados na liga."""
+    origins = list(NAME_POOL_WEIGHTS)
+    weights = [NAME_POOL_WEIGHTS[o] for o in origins]
+    for _ in range(50):
+        first, last = NAME_POOLS[rng.choices(origins, weights)[0]]
+        name = f"{rng.choice(first)} {rng.choice(last)}"
+        if name not in _used_names:
+            break
+    _used_names.add(name)
+    return name
+
+
 def _clamp(v: float, lo: int = 25, hi: int = 99) -> int:
     return max(lo, min(hi, round(v)))
 
@@ -41,7 +61,7 @@ def generate_player(rng: random.Random, tier: float | None = None, position: str
     youth_bonus = max(0, 27 - age) * rng.uniform(1.0, 2.5)
     p = Player(
         id=next(_ids),
-        name=f"{rng.choice(FIRST_NAMES)} {rng.choice(LAST_NAMES)}",
+        name=random_name(rng),
         position=position,
         age=age,
         ratings=ratings,
@@ -91,3 +111,28 @@ def generate_draft_class(rng: random.Random, n: int = 60) -> list[Player]:
         p.contract = Contract(salary=0, years=0)
         prospects.append(p)
     return sorted(prospects, key=lambda p: p.potential + p.overall, reverse=True)
+
+
+def load_real_league() -> Dict[str, Team]:
+    """Monta a liga com os elencos reais da NBA (arquivo gerado por scripts/fetch_real_rosters.py)."""
+    data = json.loads(REAL_ROSTERS_FILE.read_text(encoding="utf-8"))
+    teams: Dict[str, Team] = {
+        abbr: Team(id=abbr, city=city, name=name, conference=conf, division=div)
+        for abbr, city, name, conf, div in TEAMS
+    }
+    for row in data["players"]:
+        team = teams.get(row["team"])
+        if team is None:
+            continue
+        p = Player(
+            id=next(_ids), name=row["name"], position=row["pos"], age=row["age"],
+            ratings=dict(row["ratings"]), potential=row["potential"], contract=Contract(0, 0),
+            team_id=team.id,
+        )
+        salary = row.get("salary")
+        if salary is None:  # contrato não informado: two-way/mínimo ou estimativa
+            salary = estimate_salary(p) if p.overall >= 62 else 1.3
+        p.contract = Contract(salary=salary, years=row.get("years") or 1)
+        _used_names.add(p.name)
+        team.roster.append(p)
+    return teams

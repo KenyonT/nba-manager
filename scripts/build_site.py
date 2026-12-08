@@ -19,7 +19,7 @@ def build(out: Path) -> None:
         shutil.rmtree(out)
     shutil.copytree(STATIC, out)
     files = []
-    for src in sorted(PKG.rglob("*.py")):
+    for src in sorted([*PKG.rglob("*.py"), *PKG.glob("*.json")]):
         rel = src.relative_to(PKG).as_posix()
         if rel in SKIP or "__pycache__" in rel:
             continue
@@ -29,7 +29,7 @@ def build(out: Path) -> None:
         files.append(f"nba_manager/{rel}")
     (out / "py" / "files.json").write_text(json.dumps(files, indent=1))
     (out / ".nojekyll").write_text("")
-    print(f"Site gerado em {out} ({len(files)} arquivos Python)")
+    print(f"Site gerado em {out} ({len(files)} arquivos do motor)")
 
 
 if __name__ == "__main__":

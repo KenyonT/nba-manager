@@ -65,3 +65,19 @@ def test_save_and_load(tmp_path):
     lg.save(path)
     loaded = League.load(path)
     assert loaded.day == 3 and loaded.user_team == "MIA"
+
+
+def test_real_league_loads_actual_nba_rosters():
+    lg = League.new("DEN")
+    assert lg.real and lg.cap > 150
+    names = {p.name for t in lg.teams.values() for p in t.roster}
+    assert len(names) > 400
+    best = max((p for t in lg.teams.values() for p in t.roster), key=lambda p: p.overall)
+    assert best.overall >= 85
+    assert all(len(t.roster) <= lg.roster_max for t in lg.teams.values())
+
+
+def test_fictional_league_names_are_unique():
+    lg = League.new("BOS", seed=3, real=False)
+    names = [p.name for t in lg.teams.values() for p in t.roster]
+    assert len(names) == len(set(names))
