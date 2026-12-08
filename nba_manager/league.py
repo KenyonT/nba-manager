@@ -331,6 +331,7 @@ class League:
             raise RuntimeError("A temporada ainda não terminou.")
         report: List[str] = []
         rng = self.rng
+        self._archive_season()
         draft_order = [t.id for t in sorted(self.teams.values(), key=lambda t: (t.win_pct, t.rating))]
 
         for team in self.teams.values():
@@ -398,6 +399,23 @@ class League:
         self.schedule = build_schedule(list(self.teams), rng)
         self.log(f"Começa a temporada {self.season}!")
         return report
+
+    def _archive_season(self) -> None:
+        """Guarda a linha da temporada (totais) no histórico de cada jogador."""
+        playoff_teams = {t for rnd in self.playoff_rounds for sr in rnd for t in (sr.high, sr.low)}
+        champion = self.champions.get(self.season)
+        everyone = [(t.id, p) for t in self.teams.values() for p in t.roster] + \
+                   [(p.team_id or "FA", p) for p in self.free_agents]
+        for team_id, p in everyone:
+            if p.season_stats["gp"] <= 0:
+                continue
+            if not hasattr(p, "history") or p.history is None:
+                p.history = []
+            p.history.append({
+                "season": self.season_label, "team": team_id, "age": p.age, "ovr": p.overall,
+                "playoffs": team_id in playoff_teams, "champion": team_id == champion,
+                **{k: v for k, v in p.season_stats.items()},
+            })
 
     def _ai_balance_roster(self, team: Team, is_user: bool = False) -> None:
         while len(team.roster) > self.roster_max and not is_user:

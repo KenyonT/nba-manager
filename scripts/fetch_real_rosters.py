@@ -93,6 +93,8 @@ def season_lines(stats_json: dict) -> List[Dict[str, float]]:
     labels = cat["labels"]
     by_season: Dict[str, Dict[str, float]] = {}
     for st in cat.get("statistics", []):
+        if not st.get("teamId"):  # linha de "Totals" de quem jogou por mais de um time
+            continue
         row = dict(zip(labels, st["stats"]))
         season = st.get("season", {}).get("displayName", "?")
         try:
@@ -119,6 +121,48 @@ def season_lines(stats_json: dict) -> List[Dict[str, float]]:
         if gp > 0:
             out.append({"season": season, "gp": gp, **{k: v / gp for k, v in tot.items() if k != "gp"}})
     return out
+
+
+CAREER_KEYS = ("GP", "GS", "MIN", "FG", "3PT", "FT", "OR", "DR", "AST", "STL", "BLK", "TO", "PF", "PTS")
+
+
+def career_rows(stats_json: dict) -> List[dict]:
+    """Linhas de carreira (médias por jogo) como no Basketball-Reference: uma por time e
+    temporada, mais uma linha TOT quando o jogador passou por mais de um time."""
+    cat = next((c for c in stats_json.get("categories", []) if c["name"] == "averages"), None)
+    if not cat:
+        return []
+    labels = cat["labels"]
+    rows = []
+    for st in cat.get("statistics", []):
+        row = dict(zip(labels, st["stats"]))
+        try:
+            vals = []
+            for k in CAREER_KEYS:
+                if k in ("FG", "3PT", "FT"):
+                    vals.extend(_split(row[k]))
+                else:
+                    vals.append(float(row[k]))
+        except (KeyError, ValueError):
+            continue
+        tid = st.get("teamId")
+        team = ESPN_TEAMS.get(int(tid), "?") if tid else "TOT"
+        rows.append({"s": st.get("season", {}).get("displayName", "?"), "t": team, "v": vals})
+    return rows
+
+
+def bio_of(a: dict) -> dict:
+    bp = a.get("birthPlace") or {}
+    place = ", ".join(x for x in (bp.get("city"), bp.get("state"), bp.get("country")) if x)
+    return {
+        "jersey": a.get("jersey"),
+        "height": a.get("displayHeight"),
+        "weight": a.get("displayWeight"),
+        "born": (a.get("dateOfBirth") or "")[:10] or None,
+        "birthplace": place or None,
+        "college": (a.get("college") or {}).get("name"),
+        "experience": int((a.get("experience") or {}).get("years") or 0),
+    }
 
 
 def blend(lines: List[Dict[str, float]]) -> Optional[Dict[str, float]]:
@@ -257,6 +301,8 @@ def build(cache: Optional[Path]) -> dict:
                 "ratings": ratings, "potential": max(potential, overall),
                 "salary": round(salary / 1e6, 1) if salary else None,
                 "years": int(years) if years else None,
+                "bio": bio_of(a),
+                "career": career_rows(stats),
             })
         print(f"{abbr}: {len(athletes)} jogadores", file=sys.stderr)
     out.sort(key=lambda x: (x["team"], -ovr(x["pos"], x["ratings"])))

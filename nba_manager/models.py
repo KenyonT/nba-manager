@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Any, Dict, List
 
 POSITIONS = ("PG", "SG", "SF", "PF", "C")
 
@@ -34,6 +34,9 @@ class Player:
     contract: Contract
     team_id: str | None = None
     injured_games: int = 0
+    bio: Dict[str, Any] = field(default_factory=dict)        # dados pessoais (modo real)
+    career: List[Dict[str, Any]] = field(default_factory=list)  # temporadas reais na NBA
+    history: List[Dict[str, Any]] = field(default_factory=list)  # temporadas simuladas no jogo
     season_stats: Dict[str, float] = field(default_factory=lambda: {
         "gp": 0, "min": 0, "pts": 0, "reb": 0, "ast": 0, "stl": 0, "blk": 0,
         "fgm": 0, "fga": 0, "tpm": 0, "tpa": 0, "ftm": 0, "fta": 0, "tov": 0,

@@ -118,8 +118,8 @@ class GameSim:
             foul_rate = {"3": 0.02, "mid": 0.06, "in": 0.16}[shot] + (r["athleticism"] - 60) * 0.001
             if rng.random() < foul_rate:
                 n_ft = 3 if shot == "3" else 2
-                ft_pct = 0.55 + (r["mid"] + r["three"] - 100) * 0.003
-                ft_pct = min(0.95, max(0.45, ft_pct))
+                ft_pct = 0.44 + r["mid"] * 0.0047 + (r["three"] - 60) * 0.001
+                ft_pct = min(0.94, max(0.45, ft_pct))
                 made = sum(rng.random() < ft_pct for _ in range(n_ft))
                 ob[shooter.id]["fta"] += n_ft
                 ob[shooter.id]["ftm"] += made

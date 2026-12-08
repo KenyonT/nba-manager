@@ -112,6 +112,7 @@ class GameAPI:
         r("GET", r"/api/leaders", self.leaders)
         r("GET", r"/api/games", self.games)
         r("GET", r"/api/game/(\d+)", self.game)
+        r("GET", r"/api/player/(\d+)", self.player)
         r("GET", r"/api/free-agents", self.free_agents)
         r("POST", r"/api/sign", self.sign)
         r("POST", r"/api/release", self.release)
@@ -249,6 +250,74 @@ class GameAPI:
         if not 0 <= idx < len(self.lg.results):
             raise ApiError("Jogo não encontrado.", 404)
         return game_json(idx, self.lg.results[idx], box=True)
+
+    def _find_player(self, pid: int) -> Optional[Player]:
+        for t in self.lg.teams.values():
+            for p in t.roster:
+                if p.id == pid:
+                    return p
+        return next((p for p in self.lg.free_agents if p.id == pid), None)
+
+    def player(self, pid, **_):
+        lg = self.lg
+        p = self._find_player(int(pid))
+        if p is None:
+            raise ApiError("Jogador não encontrado.", 404)
+        team = lg.teams.get(p.team_id) if p.team_id else None
+
+        seasons: List[Dict[str, Any]] = []
+        # temporadas reais (Basketball-Reference style: uma linha por time + TOT)
+        for row in getattr(p, "career", None) or []:
+            v = row["v"]
+            keys = ("gp", "gs", "min", "fgm", "fga", "tpm", "tpa", "ftm", "fta",
+                    "orb", "drb", "ast", "stl", "blk", "tov", "pf", "pts")
+            line = dict(zip(keys, v))
+            line["reb"] = round(line["orb"] + line["drb"], 1)
+            seasons.append({"season": row["s"], "team": row["t"], "source": "real", **line})
+        # temporadas simuladas já encerradas
+        for h in getattr(p, "history", None) or []:
+            gp = h["gp"] or 1
+            seasons.append({
+                "season": h["season"], "team": h["team"], "source": "sim", "age": h.get("age"),
+                "playoffs": h.get("playoffs"), "champion": h.get("champion"),
+                "gp": h["gp"], "gs": None, "orb": None, "drb": None, "pf": None,
+                **{k: round(h[k] / gp, 2) for k in ("min", "fgm", "fga", "tpm", "tpa", "ftm", "fta",
+                                                    "reb", "ast", "stl", "blk", "tov", "pts")},
+            })
+        # temporada simulada em andamento
+        st = p.season_stats
+        if st["gp"] > 0:
+            gp = st["gp"]
+            seasons.append({
+                "season": lg.season_label, "team": p.team_id or "FA", "source": "sim", "current": True,
+                "age": p.age, "gp": gp, "gs": None, "orb": None, "drb": None, "pf": None,
+                **{k: round(st[k] / gp, 2) for k in ("min", "fgm", "fga", "tpm", "tpa", "ftm", "fta",
+                                                     "reb", "ast", "stl", "blk", "tov", "pts")},
+            })
+
+        # log de jogos da temporada simulada atual
+        gamelog = []
+        for idx, g in enumerate(lg.results):
+            for team_id, lines in g.box.items():
+                line = lines.get(p.id)
+                if line is None:
+                    continue
+                home = team_id == g.home
+                opp = g.away if home else g.home
+                my, their = (g.home_score, g.away_score) if home else (g.away_score, g.home_score)
+                gamelog.append({"idx": idx, "team": team_id, "opp": opp, "home": home,
+                                "won": g.winner == team_id, "score": f"{my}-{their}",
+                                "playoff": g.playoff, **line})
+
+        return {
+            **player_json(p),
+            "team_name": team.full_name if team else "Agente livre",
+            "real": bool(getattr(lg, "real", False)) and bool(getattr(p, "career", None) or getattr(p, "bio", None)),
+            "bio": getattr(p, "bio", None) or {},
+            "season_label": lg.season_label,
+            "seasons": seasons,
+            "gamelog": gamelog,
+        }
 
     def free_agents(self, **_):
         fas = sorted(self.lg.free_agents, key=lambda p: p.overall, reverse=True)[:60]

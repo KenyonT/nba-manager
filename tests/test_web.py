@@ -38,3 +38,17 @@ def test_full_season_flow(client):
     assert client.get("/api/playoffs").get_json()[-1]["name"] == "Finais da NBA"
     r = client.post("/api/advance", json={}).get_json()
     assert r["state"]["season"] == 2027
+
+
+def test_player_page(client):
+    client.post("/api/new", json={"team": "PHI"})
+    client.post("/api/sim", json={"mode": "week"})
+    roster = client.get("/api/team/PHI").get_json()["roster"]
+    pid = roster[0]["id"]
+    d = client.get(f"/api/player/{pid}").get_json()
+    assert d["name"] == roster[0]["name"]
+    assert d["bio"].get("height")
+    assert any(s["source"] == "real" for s in d["seasons"])
+    assert any(s.get("current") for s in d["seasons"])
+    assert len(d["gamelog"]) == 7
+    assert client.get("/api/player/999999").status_code == 404

@@ -5,6 +5,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 
 let STATE = null;
 let currentView = "dashboard";
+let currentArg = null;
+const plink = (id, name) => `<a class="plink" data-player="${id}">${esc(name)}</a>`;
 
 // ------------------------------------------------------------------ backend
 // Dois modos: servidor Flask local (/api/*) ou Python rodando no navegador (Pyodide),
@@ -146,7 +148,8 @@ function startGame() {
   $("#setup").classList.add("hidden");
   $("#game").classList.remove("hidden");
   renderShell();
-  go("dashboard");
+  const [v, a] = parseHash();
+  render(v, a);
 }
 
 function renderShell() {
@@ -168,12 +171,42 @@ function renderShell() {
   $$("[data-sim='week']").forEach((b) => b.classList.toggle("hidden", off || s.phase === "playoffs"));
 }
 
-function go(view) {
+const HASH_NAMES = { player: "jogador" };
+function hashFor(view, arg) {
+  return "#/" + (HASH_NAMES[view] || view) + (arg != null ? "/" + arg : "");
+}
+function parseHash() {
+  const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
+  const view = Object.keys(HASH_NAMES).find((k) => HASH_NAMES[k] === name) || name;
+  return VIEWS[view] ? [view, arg ?? null] : ["dashboard", null];
+}
+function go(view, arg = null) {
+  const h = hashFor(view, arg);
+  if (location.hash !== h) { location.hash = h; return; } // hashchange chama render()
+  render(view, arg);
+}
+function render(view, arg) {
   currentView = view;
+  currentArg = arg;
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === view));
   $("#view").innerHTML = `<div class="muted">Carregando…</div>`;
-  VIEWS[view]().catch((e) => ($("#view").innerHTML = `<div class="card">${esc(e.message)}</div>`));
+  window.scrollTo(0, 0);
+  VIEWS[view](arg).catch((e) => ($("#view").innerHTML = `<div class="card">${esc(e.message)}</div>`));
 }
+window.addEventListener("hashchange", () => {
+  if (!STATE || !STATE.active || $("#game").classList.contains("hidden")) return;
+  const [v, a] = parseHash();
+  render(v, a);
+});
+// clique em qualquer nome de jogador abre a página dele (fase de captura: vem antes dos cliques de linha)
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-player]");
+  if (!a) return;
+  e.preventDefault();
+  e.stopPropagation();
+  $("#modal").classList.add("hidden");
+  go("player", a.dataset.player);
+}, true);
 
 async function refreshState() {
   const s = await api("api/state");
@@ -204,7 +237,7 @@ async function openBox(idx) {
   const table = (team) => `
     <h3>${team}</h3><div class="table-wrap"><table>
       <tr><th class="l">Jogador</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TOV</th><th>FG</th><th>3P</th><th>FT</th></tr>
-      ${g.box[team].map((p) => `<tr><td class="l name">${esc(p.name)}</td><td>${Math.round(p.min)}</td><td><b>${p.pts}</b></td>
+      ${g.box[team].map((p) => `<tr><td class="l name">${plink(p.id, p.name)}</td><td>${Math.round(p.min)}</td><td><b>${p.pts}</b></td>
         <td>${p.reb}</td><td>${p.ast}</td><td>${p.stl}</td><td>${p.blk}</td><td>${p.tov}</td>
         <td>${p.fgm}-${p.fga}</td><td>${p.tpm}-${p.tpa}</td><td>${p.ftm}-${p.fta}</td></tr>`).join("")}
     </table></div>`;
@@ -222,7 +255,7 @@ function rosterTable(team, { selectable = false, selected = new Set(), actions =
       <th>Salário</th><th>Anos</th><th>J</th><th>PTS</th><th>REB</th><th>AST</th>${actions ? "<th></th>" : ""}</tr>
     ${team.roster.map((p) => `
       <tr class="${selectable ? "clickable" : ""} ${selected.has(p.id) ? "sel" : ""}" data-pid="${p.id}">
-        <td class="l name">${esc(p.name)}${p.starter ? '<span class="tag starter">TIT</span>' : ""}${p.injured ? `<span class="tag inj">🚑 ${p.injured}</span>` : ""}</td>
+        <td class="l name">${plink(p.id, p.name)}${p.starter ? '<span class="tag starter">TIT</span>' : ""}${p.injured ? `<span class="tag inj">🚑 ${p.injured}</span>` : ""}</td>
         <td>${p.pos}</td><td>${p.age}</td><td>${rcell(p.ovr)}</td><td>${rcell(p.pot)}</td>
         <td>${p.ratings.three}</td><td>${p.ratings.mid}</td><td>${p.ratings.inside}</td><td>${p.ratings.passing}</td>
         <td>${p.ratings.rebounding}</td><td>${p.ratings.defense}</td><td>${p.ratings.athleticism}</td>
@@ -321,7 +354,7 @@ const VIEWS = {
     const labels = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", stl: "Roubos", blk: "Tocos" };
     $("#view").innerHTML = `<div class="cards">${Object.entries(L).map(([k, ps]) => `
       <div class="card"><h3>${labels[k]} por jogo</h3><table>
-        ${ps.map((p, i) => `<tr class="${p.team === STATE.user_team.id ? "me" : ""}"><td class="l">${i + 1}. <span class="name">${esc(p.name)}</span> <span class="muted">${p.team}</span></td><td><b>${p.stats[k]}</b></td></tr>`).join("")
+        ${ps.map((p, i) => `<tr class="${p.team === STATE.user_team.id ? "me" : ""}"><td class="l">${i + 1}. <span class="name">${plink(p.id, p.name)}</span> <span class="muted">${p.team}</span></td><td><b>${p.stats[k]}</b></td></tr>`).join("")
         || '<tr><td class="l muted">Sem dados ainda.</td></tr>'}
       </table></div>`).join("")}</div>`;
   },
@@ -338,7 +371,7 @@ const VIEWS = {
       </div>
       <div class="card"><h3>Agentes livres</h3><div class="table-wrap"><table>
         <tr><th class="l">Jogador</th><th>Pos</th><th>Idade</th><th>OVR</th><th>POT</th><th>3PT</th><th>INS</th><th>PAS</th><th>REB</th><th>DEF</th><th>Pede</th><th>Anos</th><th></th></tr>
-        ${fas.map((p) => `<tr><td class="l name">${esc(p.name)}</td><td>${p.pos}</td><td>${p.age}</td><td>${rcell(p.ovr)}</td><td>${rcell(p.pot)}</td>
+        ${fas.map((p) => `<tr><td class="l name">${plink(p.id, p.name)}</td><td>${p.pos}</td><td>${p.age}</td><td>${rcell(p.ovr)}</td><td>${rcell(p.pot)}</td>
           <td>${p.ratings.three}</td><td>${p.ratings.inside}</td><td>${p.ratings.passing}</td><td>${p.ratings.rebounding}</td><td>${p.ratings.defense}</td>
           <td>${money(p.salary)}</td><td>${p.years}</td><td><button class="btn small primary" data-sign="${p.id}">Contratar</button></td></tr>`).join("")}
       </table></div></div>`;
@@ -356,7 +389,7 @@ const VIEWS = {
     const mini = (team, set, side) => `<div class="table-wrap"><table>
       <tr><th class="l">Jogador</th><th>Pos</th><th>Idade</th><th>OVR</th><th>POT</th><th>Salário</th><th>Anos</th></tr>
       ${team.roster.map((p) => `<tr class="clickable ${set.has(p.id) ? "sel" : ""}" data-side="${side}" data-pid="${p.id}">
-        <td class="l name">${esc(p.name)}</td><td>${p.pos}</td><td>${p.age}</td><td>${rcell(p.ovr)}</td><td>${rcell(p.pot)}</td><td>${money(p.salary)}</td><td>${p.years}</td></tr>`).join("")}
+        <td class="l name">${plink(p.id, p.name)}</td><td>${p.pos}</td><td>${p.age}</td><td>${rcell(p.ovr)}</td><td>${rcell(p.pot)}</td><td>${money(p.salary)}</td><td>${p.years}</td></tr>`).join("")}
     </table></div>`;
     const render = async () => {
       const sum = (team, set) => team.roster.filter((p) => set.has(p.id)).reduce((a, p) => a + p.salary, 0);
@@ -409,6 +442,193 @@ const VIEWS = {
   },
 };
 
+// ------------------------------------------------------------------ página do jogador
+const POS_NAMES = { PG: "Armador", SG: "Ala-armador", SF: "Ala", PF: "Ala-pivô", C: "Pivô" };
+const RATING_LABELS = [["three", "Arremesso de 3"], ["mid", "Média distância"], ["inside", "Garrafão"],
+  ["passing", "Passe"], ["rebounding", "Rebote"], ["defense", "Defesa"], ["athleticism", "Físico"]];
+const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+const div0 = (a, b) => (b ? a / b : null);
+const f1 = (v) => (v == null || Number.isNaN(v) ? "" : v.toFixed(1));
+const f0 = (v) => (v == null || Number.isNaN(v) ? "" : Math.round(v).toString());
+const p3 = (v) => (v == null || Number.isNaN(v) ? "" : v.toFixed(3).replace(/^0/, ""));
+
+function heightCm(disp) {
+  const m = /(\d+)'\s*(\d+)/.exec(disp || "");
+  return m ? Math.round((Number(m[1]) * 12 + Number(m[2])) * 2.54) : null;
+}
+function weightKg(disp) {
+  const m = /(\d+)/.exec(disp || "");
+  return m ? Math.round(Number(m[1]) * 0.4536) : null;
+}
+function ageAt(born, isoDate) {
+  if (!born) return null;
+  const b = new Date(born + "T00:00:00"), d = new Date(isoDate + "T00:00:00");
+  let a = d.getFullYear() - b.getFullYear();
+  if (d.getMonth() < b.getMonth() || (d.getMonth() === b.getMonth() && d.getDate() < b.getDate())) a--;
+  return a;
+}
+// idade na temporada, como no Basketball-Reference: idade em 1º de fevereiro do ano em que ela termina
+const seasonAge = (born, season) => ageAt(born, `${Number(season.slice(0, 4)) + 1}-02-01`);
+
+// junta várias linhas (médias por jogo) numa só, ponderando pelos jogos
+function aggregate(rows) {
+  const keys = ["gs", "min", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "orb", "drb", "reb", "ast", "stl", "blk", "tov", "pf", "pts"];
+  const gp = rows.reduce((a, r) => a + r.gp, 0);
+  const out = { gp };
+  for (const k of keys) {
+    const has = rows.every((r) => r[k] != null);
+    out[k] = has && gp ? rows.reduce((a, r) => a + r[k] * r.gp, 0) / gp : null;
+  }
+  out.gsTotal = rows.every((r) => r.gs != null) ? rows.reduce((a, r) => a + (r.gsTotal ?? r.gs), 0) : null;
+  return out;
+}
+
+// linhas que contam para a carreira: TOT no lugar das linhas por time de uma mesma temporada
+function careerRows(rows) {
+  const bySeason = {};
+  rows.forEach((r) => (bySeason[r.season] ||= []).push(r));
+  return Object.values(bySeason).flatMap((rs) => {
+    const tot = rs.find((r) => r.team === "TOT");
+    return tot ? [tot] : rs;
+  });
+}
+
+const STAT_TABS = {
+  pergame: { label: "Por jogo", mult: () => 1 },
+  totals: { label: "Totais", mult: (r) => r.gp },
+  per36: { label: "Por 36 min", mult: (r) => div0(36, r.min) },
+  advanced: { label: "Avançadas" },
+};
+
+function statHead(tab) {
+  if (tab === "advanced") {
+    return `<tr><th class="l">Temp.</th><th>Idade</th><th class="l">Time</th><th>J</th><th>MIN</th>
+      <th title="True Shooting %">TS%</th><th title="Effective FG%">eFG%</th><th title="Tentativas de 3 / arremessos">3PAr</th>
+      <th title="Lances livres / arremessos">FTr</th><th>AST/TOV</th><th title="Game Score por jogo">GmSc</th><th>PTS/36</th><th>REB/36</th><th>AST/36</th></tr>`;
+  }
+  return `<tr><th class="l">Temp.</th><th>Idade</th><th class="l">Time</th><th>J</th><th>JT</th><th>MIN</th>
+    <th>FG</th><th>FGA</th><th>FG%</th><th>3P</th><th>3PA</th><th>3P%</th><th>2P</th><th>2PA</th><th>2P%</th><th>eFG%</th>
+    <th>FT</th><th>FTA</th><th>FT%</th><th>ORB</th><th>DRB</th><th>TRB</th><th>AST</th><th>STL</th><th>BLK</th><th>TOV</th><th>PF</th><th>PTS</th></tr>`;
+}
+
+function statCells(r, tab) {
+  const fg2m = r.fgm - r.tpm, fg2a = r.fga - r.tpa;
+  const efg = div0(r.fgm + 0.5 * r.tpm, r.fga);
+  if (tab === "advanced") {
+    const ts = div0(r.pts, 2 * (r.fga + 0.44 * r.fta));
+    const gmsc = r.pf == null ? null : r.pts + 0.4 * r.fgm - 0.7 * r.fga - 0.4 * (r.fta - r.ftm) + 0.7 * r.orb + 0.3 * r.drb + r.stl + 0.7 * r.ast + 0.7 * r.blk - 0.4 * r.pf - r.tov;
+    const m36 = div0(36, r.min);
+    return `<td>${f1(r.min)}</td><td>${p3(ts)}</td><td>${p3(efg)}</td><td>${p3(div0(r.tpa, r.fga))}</td><td>${p3(div0(r.fta, r.fga))}</td>
+      <td>${f1(div0(r.ast, r.tov))}</td><td>${f1(gmsc)}</td><td>${f1(m36 && r.pts * m36)}</td><td>${f1(m36 && r.reb * m36)}</td><td>${f1(m36 && r.ast * m36)}</td>`;
+  }
+  const m = STAT_TABS[tab].mult(r) ?? 0;
+  const fmt = tab === "totals" ? f0 : f1;
+  const v = (x) => (x == null ? "" : fmt(x * m));
+  const gs = r.gsTotal != null ? r.gsTotal : r.gs;
+  return `<td>${gs == null ? "" : f0(gs)}</td><td>${tab === "totals" ? f0(r.min * r.gp) : f1(r.min)}</td>
+    <td>${v(r.fgm)}</td><td>${v(r.fga)}</td><td>${p3(div0(r.fgm, r.fga))}</td>
+    <td>${v(r.tpm)}</td><td>${v(r.tpa)}</td><td>${p3(div0(r.tpm, r.tpa))}</td>
+    <td>${v(fg2m)}</td><td>${v(fg2a)}</td><td>${p3(div0(fg2m, fg2a))}</td><td>${p3(efg)}</td>
+    <td>${v(r.ftm)}</td><td>${v(r.fta)}</td><td>${p3(div0(r.ftm, r.fta))}</td>
+    <td>${v(r.orb)}</td><td>${v(r.drb)}</td><td>${v(r.reb)}</td><td>${v(r.ast)}</td><td>${v(r.stl)}</td><td>${v(r.blk)}</td>
+    <td>${v(r.tov)}</td><td>${v(r.pf)}</td><td><b>${v(r.pts)}</b></td>`;
+}
+
+function seasonTable(pl, tab) {
+  const born = pl.bio.born;
+  const rows = pl.seasons.map((r) => ({ ...r, gsTotal: r.gs }));
+  const real = rows.filter((r) => r.source === "real");
+  const sim = rows.filter((r) => r.source === "sim");
+  const line = (r) => {
+    const age = r.age ?? (born ? seasonAge(born, r.season) : "");
+    const tags = (r.source === "sim" ? ' <span class="tag sim">SIM</span>' : "") + (r.current ? ' <span class="tag">atual</span>' : "") + (r.champion ? " 🏆" : "");
+    return `<tr class="${r.team === "TOT" ? "tot" : ""}"><td class="l">${r.season}${tags}</td><td>${age ?? ""}</td><td class="l">${r.team}</td><td>${r.gp}</td>${statCells(r, tab)}</tr>`;
+  };
+  const careerLine = (label, rs) => {
+    if (!rs.length) return "";
+    const c = aggregate(careerRows(rs));
+    const n = new Set(rs.map((r) => r.season)).size;
+    return `<tr class="career"><td class="l">${label}</td><td></td><td class="l">${n} temp.</td><td>${c.gp}</td>${statCells(c, tab)}</tr>`;
+  };
+  return `<div class="table-wrap"><table class="stats">${statHead(tab)}
+    ${rows.map(line).join("")}
+    ${careerLine("Carreira NBA", real)}${careerLine("No jogo (simulado)", sim)}
+  </table></div>`;
+}
+
+VIEWS.player = async (id) => {
+  const pl = await api(`api/player/${id}`);
+  const b = pl.bio || {};
+  const cm = heightCm(b.height), kg = weightKg(b.weight);
+  const today = new Date().toISOString().slice(0, 10);
+  const born = b.born ? new Date(b.born + "T00:00:00") : null;
+  const bornTxt = born ? `${born.getDate()} de ${MONTHS[born.getMonth()]} de ${born.getFullYear()} (${ageAt(b.born, today)} anos)${b.birthplace ? ` em ${esc(b.birthplace)}` : ""}` : null;
+  const initials = pl.name.split(" ").map((w) => w[0]).slice(0, 2).join("");
+
+  // resumo: temporada atual simulada x carreira (como a faixa de resumo do Basketball-Reference)
+  const cur = pl.seasons.find((r) => r.current);
+  const realRows = pl.seasons.filter((r) => r.source === "real");
+  const career = realRows.length ? aggregate(careerRows(realRows)) : (pl.seasons.length ? aggregate(careerRows(pl.seasons)) : null);
+  const sumCol = (label, r) => !r ? "" : `<div class="sum-col"><div class="sum-h">${label}</div>
+      <div><span>J</span><b>${r.gp}</b></div><div><span>PTS</span><b>${f1(r.pts)}</b></div><div><span>REB</span><b>${f1(r.reb)}</b></div>
+      <div><span>AST</span><b>${f1(r.ast)}</b></div><div><span>FG%</span><b>${f1(100 * div0(r.fgm, r.fga))}</b></div>
+      <div><span>3P%</span><b>${f1(100 * div0(r.tpm, r.tpa))}</b></div><div><span>FT%</span><b>${f1(100 * div0(r.ftm, r.fta))}</b></div>
+      <div><span>eFG%</span><b>${f1(100 * div0(r.fgm + 0.5 * r.tpm, r.fga))}</b></div></div>`;
+
+  let tab = VIEWS.player.tab || "pergame";
+  $("#view").innerHTML = `
+    <div><button class="btn small ghost" id="back-btn">← Voltar</button></div>
+    <div class="card player-head">
+      <div class="avatar">${b.jersey ? `<span class="jersey">#${esc(b.jersey)}</span>` : ""}<span>${esc(initials)}</span></div>
+      <div class="bio">
+        <h1>${esc(pl.name)}</h1>
+        <p><b>Posição:</b> ${POS_NAMES[pl.pos] || pl.pos} (${pl.pos})${b.jersey ? ` ▪ <b>Camisa:</b> ${esc(b.jersey)}` : ""}</p>
+        ${b.height ? `<p>${esc(b.height)}, ${esc(b.weight || "")} <span class="muted">(${cm ? (cm / 100).toFixed(2).replace(".", ",") + " m" : ""}${kg ? `, ${kg} kg` : ""})</span></p>` : ""}
+        <p><b>Time:</b> ${pl.team ? `<a class="team-link" data-team="${pl.team}">${esc(pl.team_name)}</a>` : "Agente livre"}</p>
+        ${bornTxt ? `<p><b>Nascimento:</b> ${bornTxt}</p>` : `<p><b>Idade:</b> ${pl.age} anos</p>`}
+        ${b.born !== undefined ? `<p><b>Universidade:</b> ${esc(b.college || "—")}</p>` : ""}
+        ${b.experience != null ? `<p><b>Experiência:</b> ${b.experience ? `${b.experience} temporada${b.experience > 1 ? "s" : ""}` : "calouro"}</p>` : ""}
+        <p><b>Contrato:</b> ${money(pl.salary)} por temporada · ${pl.years} ano${pl.years > 1 ? "s" : ""} restante${pl.years > 1 ? "s" : ""}</p>
+        ${pl.injured ? `<p class="L">🚑 Lesionado: fora por ${pl.injured} jogo(s)</p>` : ""}
+      </div>
+      <div class="ovr-box"><div class="label">OVR</div><div class="big">${rcell(pl.ovr)}</div><div class="label">POT</div><div>${rcell(pl.pot)}</div></div>
+    </div>
+
+    ${(cur || career) ? `<div class="card summary">${sumCol(`${pl.season_label} (simulada)`, cur)}${sumCol(realRows.length ? "Carreira NBA" : "Carreira", career)}</div>` : ""}
+
+    <div class="grid-2 player-grid">
+      <div class="card"><h3>Atributos</h3>
+        ${RATING_LABELS.map(([k, l]) => `<div class="rbar"><span>${l}</span><div class="bar"><div class="${ratingClass(pl.ratings[k])}" style="width:${pl.ratings[k]}%"></div></div><b>${pl.ratings[k]}</b></div>`).join("")}
+      </div>
+      <div class="card"><h3>Log de jogos ${pl.season_label} (simulado)</h3>
+        ${pl.gamelog.length ? `<div class="table-wrap gamelog"><table>
+          <tr><th class="l">#</th><th class="l">Adv.</th><th class="l">Res.</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>FG</th><th>3P</th><th>FT</th><th>TOV</th></tr>
+          ${pl.gamelog.map((g, i) => `<tr class="clickable" data-game="${g.idx}"><td class="l">${i + 1}${g.playoff ? ' <span class="tag">PO</span>' : ""}</td>
+            <td class="l">${g.home ? "" : "@"}${g.opp}</td><td class="l"><span class="${g.won ? "W" : "L"}">${g.won ? "V" : "D"}</span> ${g.score}</td>
+            <td>${Math.round(g.min)}</td><td><b>${g.pts}</b></td><td>${g.reb}</td><td>${g.ast}</td><td>${g.stl}</td><td>${g.blk}</td>
+            <td>${g.fgm}-${g.fga}</td><td>${g.tpm}-${g.tpa}</td><td>${g.ftm}-${g.fta}</td><td>${g.tov}</td></tr>`).reverse().join("")}
+        </table></div>` : '<p class="muted">Ainda não entrou em quadra nesta temporada.</p>'}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="trade-bar"><h3>Estatísticas por temporada</h3>
+        <div class="tabs">${Object.entries(STAT_TABS).map(([k, t]) => `<button class="tab ${k === tab ? "active" : ""}" data-tab="${k}">${t.label}</button>`).join("")}</div></div>
+      <div id="season-table">${pl.seasons.length ? seasonTable(pl, tab) : '<p class="muted">Sem estatísticas ainda.</p>'}</div>
+      ${pl.seasons.some((r) => r.source === "real") ? '<p class="muted small-note">Temporadas reais: dados da ESPN. Linhas <span class="tag sim">SIM</span> são temporadas simuladas no jogo (sem rebotes ofensivos/defensivos separados nem faltas).</p>' : ""}
+    </div>`;
+
+  $("#back-btn").onclick = () => (history.length > 1 ? history.back() : go("dashboard"));
+  $$(".team-link").forEach((a) => (a.onclick = () => openTeam(a.dataset.team)));
+  $$("[data-tab]").forEach((btn) => (btn.onclick = () => {
+    VIEWS.player.tab = btn.dataset.tab;
+    $$("[data-tab]").forEach((x) => x.classList.toggle("active", x === btn));
+    $("#season-table").innerHTML = seasonTable(pl, btn.dataset.tab);
+  }));
+  bindGameRows($("#view"));
+};
+
 function standingsTable(teams, full = false) {
   return `<div class="table-wrap"><table>
     <tr><th class="l">#</th><th class="l">Time</th><th>V</th><th>D</th><th>%</th><th>Força</th>${full ? "<th>Folha</th>" : ""}</tr>
@@ -444,7 +664,7 @@ $$("[data-sim]").forEach((b) => (b.onclick = async () => {
     if (STATE.phase === "offseason" && STATE.champions[STATE.season]) {
       toast(`🏆 ${STATE.champions[STATE.season]} é o campeão de ${STATE.season}!`);
       go("playoffs");
-    } else go(currentView);
+    } else render(currentView, currentArg);
   } catch (e) { toast(e.message); }
   loading(false);
   $$("[data-sim]").forEach((x) => (x.disabled = false));

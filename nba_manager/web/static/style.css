@@ -167,3 +167,44 @@ tr.clickable { cursor: pointer; }
 .mode small { color: var(--muted); font-size: 12px; }
 .franchise .stars { display: block; margin-top: 4px; font-size: 11px; color: var(--accent-2); line-height: 1.35; }
 @media (max-width: 760px) { .mode-pick { grid-template-columns: 1fr; } }
+
+/* ---------- página do jogador ---------- */
+.plink { color: inherit; text-decoration: none; border-bottom: 1px dotted transparent; }
+.plink:hover { color: var(--accent-2); border-bottom-color: var(--accent-2); }
+.team-link { color: var(--accent-2); }
+.player-head { display: grid; grid-template-columns: 120px 1fr auto; gap: 22px; align-items: start; }
+.avatar {
+  width: 120px; height: 120px; border-radius: 14px; background: linear-gradient(145deg, #3a2412, var(--panel-2));
+  border: 1px solid var(--border); display: grid; place-items: center; position: relative;
+  font-size: 40px; font-weight: 800; color: var(--accent);
+}
+.avatar .jersey { position: absolute; top: 6px; right: 9px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.bio h1 { font-size: 28px; margin-bottom: 8px; }
+.bio p { margin: 3px 0; }
+.bio b { color: var(--muted); font-weight: 600; }
+.ovr-box { text-align: center; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.ovr-box .label { color: var(--muted); font-size: 11px; letter-spacing: .06em; }
+.ovr-box .big .r { font-size: 26px; padding: 6px 10px; }
+.summary { display: flex; gap: 0; padding: 0; overflow-x: auto; }
+.sum-col { display: flex; flex: 1; min-width: 520px; border-right: 1px solid var(--border); }
+.sum-col:last-child { border-right: none; }
+.sum-col > div { flex: 1; padding: 12px 10px; text-align: center; display: flex; flex-direction: column; gap: 2px; }
+.sum-col > div span { color: var(--muted); font-size: 11px; }
+.sum-col > div b { font-size: 18px; }
+.sum-col .sum-h { flex: 1.6; justify-content: center; color: var(--accent-2); font-weight: 650; text-align: left; background: var(--panel-2); }
+.rbar { display: grid; grid-template-columns: 130px 1fr 34px; align-items: center; gap: 10px; margin: 8px 0; }
+.rbar span { color: var(--muted); font-size: 13px; }
+.rbar b { text-align: right; }
+.bar { height: 10px; background: var(--panel-2); border-radius: 5px; overflow: hidden; }
+.bar > div { height: 100%; border-radius: 5px; }
+.bar .e { background: #3fb950; } .bar .g { background: #6cae4a; } .bar .a { background: #b8a23a; } .bar .b { background: #c9783a; } .bar .p { background: #c94a3a; }
+.gamelog { max-height: 330px; overflow-y: auto; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tab { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px; }
+.tab.active { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 600; }
+table.stats th, table.stats td { padding: 6px 7px; font-size: 13px; }
+tr.tot td { font-style: italic; color: var(--muted); }
+tr.career td { border-top: 2px solid var(--accent); font-weight: 700; background: var(--panel-2); }
+.tag.sim { background: #1f3a5a; color: #9cc8ff; }
+.small-note { font-size: 12px; margin: 10px 0 0; }
+@media (max-width: 760px) { .player-head { grid-template-columns: 1fr; } .avatar { width: 80px; height: 80px; font-size: 28px; } }
