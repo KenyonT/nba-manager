@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pickle
 import random
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -397,14 +398,23 @@ class League:
             team.roster.append(p)
 
     # ------------------------------------------------------------ persistência
-    def save(self, path: str | Path) -> None:
-        with open(path, "wb") as f:
-            pickle.dump(self, f)
+    def to_bytes(self) -> bytes:
+        return zlib.compress(pickle.dumps(self), 6)
 
     @staticmethod
-    def load(path: str | Path) -> "League":
-        with open(path, "rb") as f:
-            league: League = pickle.load(f)
+    def from_bytes(data: bytes) -> "League":
+        try:
+            raw = zlib.decompress(data)
+        except zlib.error:  # saves antigos, sem compressão
+            raw = data
+        league: League = pickle.loads(raw)
         ids = [p.id for t in league.teams.values() for p in t.roster] + [p.id for p in league.free_agents]
         reserve_ids_above(max(ids, default=0))
         return league
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_bytes(self.to_bytes())
+
+    @staticmethod
+    def load(path: str | Path) -> "League":
+        return League.from_bytes(Path(path).read_bytes())

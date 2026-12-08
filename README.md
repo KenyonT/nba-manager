@@ -8,7 +8,13 @@ e do draft, temporada após temporada.
 
 ## Como jogar
 
-### 🌐 No navegador (site)
+### 🌍 Online
+
+**https://kenyont.github.io/nba-manager/**: abre direto no navegador, sem instalar nada.
+O motor Python roda no próprio navegador (via [Pyodide](https://pyodide.org)) e o jogo
+fica salvo no navegador (localStorage).
+
+### 🌐 No navegador, rodando local (servidor Flask)
 
 ```bash
 pip install flask
@@ -57,8 +63,12 @@ nba_manager/
   league.py     # calendário, classificação, playoffs, mercado, offseason
   cli.py        # interface de terminal
   web/
-    app.py      # servidor Flask + API JSON
+    api.py      # API do jogo (usada pelo Flask e pelo navegador)
+    app.py      # servidor Flask local
     static/     # página (HTML, CSS, JS)
+scripts/
+  build_site.py # gera a versão estática (_site/) para o GitHub Pages
+.github/workflows/pages.yml  # testa e publica o site a cada push na main
 tests/          # pytest
 ```
 
@@ -75,4 +85,4 @@ python3 -m pytest
 - Táticas (ritmo, foco em 3 pontos, defesa em zona) e minutos manuais
 - Química, moral e negociação de contratos
 - Prêmios (MVP, Calouro do Ano) e histórico de temporadas
-- Deploy do site online e várias ligas/usuários
+- Vários saves e exportar/importar save

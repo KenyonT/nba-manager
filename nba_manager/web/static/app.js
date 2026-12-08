@@ -6,9 +6,87 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 let STATE = null;
 let currentView = "dashboard";
 
+// ------------------------------------------------------------------ backend
+// Dois modos: servidor Flask local (/api/*) ou Python rodando no navegador (Pyodide),
+// usado quando o site está hospedado como arquivos estáticos (GitHub Pages).
+const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
+const SAVE_KEY = "nba_manager_save_v1";
+let backend = null; // "server" | "browser"
+let pyApi = null;
+
+function loading(text) {
+  const el = $("#loading");
+  if (text === false) return el.classList.add("hidden");
+  $("#loading-text").textContent = text;
+  el.classList.remove("hidden");
+}
+const nextFrame = () => new Promise((r) => setTimeout(r, 30));
+
+async function detectBackend() {
+  try {
+    const res = await fetch("api/state");
+    if (res.ok && (res.headers.get("content-type") || "").includes("json")) return "server";
+  } catch (_) { /* sem servidor */ }
+  return "browser";
+}
+
+async function bootPython() {
+  loading("Carregando o motor do jogo (Python no navegador)… a primeira vez pode levar alguns segundos.");
+  await new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = PYODIDE_URL + "pyodide.js";
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("Não foi possível baixar o Pyodide."));
+    document.head.appendChild(s);
+  });
+  const py = await loadPyodide({ indexURL: PYODIDE_URL });
+  const files = await (await fetch("py/files.json", { cache: "no-cache" })).json();
+  for (const f of files) {
+    const code = await (await fetch("py/" + f, { cache: "no-cache" })).text();
+    const path = "/home/pyodide/" + f;
+    py.FS.mkdirTree(path.split("/").slice(0, -1).join("/"));
+    py.FS.writeFile(path, code);
+  }
+  pyApi = py.runPython(`
+import base64, sys, js
+sys.path.insert(0, "/home/pyodide")
+from nba_manager.league import League
+from nba_manager.web.api import GameAPI
+
+KEY = "${SAVE_KEY}"
+
+def _save(lg):
+    js.localStorage.setItem(KEY, base64.b64encode(lg.to_bytes()).decode())
+
+def _load():
+    raw = js.localStorage.getItem(KEY)
+    if not raw:
+        return None
+    try:
+        return League.from_bytes(base64.b64decode(raw))
+    except Exception:
+        return None
+
+GameAPI(_load(), on_save=_save)
+`);
+  loading(false);
+}
+
 async function api(path, body) {
-  const opts = body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  const method = body === undefined ? "GET" : "POST";
+  if (backend === "browser") {
+    if (method === "POST") {
+      if ($("#loading").classList.contains("hidden")) loading("Processando…");
+      await nextFrame();
+    }
+    try {
+      const out = JSON.parse(pyApi.handle_json(method, "/" + path, body === undefined ? "" : JSON.stringify(body)));
+      if (out.status !== 200) throw new Error(out.data.error || "Erro");
+      return out.data;
+    } finally { if (method === "POST") loading(false); }
+  }
+  const opts = method === "GET" ? {} : {
+    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   };
   const res = await fetch(path, opts);
   const data = await res.json();
@@ -33,7 +111,7 @@ const pct = (v) => v.toFixed(3).replace(/^0/, "");
 async function showSetup() {
   $("#game").classList.add("hidden");
   $("#setup").classList.remove("hidden");
-  const list = await api("/api/franchises");
+  const list = await api("api/franchises");
   let chosen = null;
   const byConf = { Leste: [], Oeste: [] };
   list.forEach((f) => byConf[f.conference].push(f));
@@ -48,7 +126,7 @@ async function showSetup() {
     $("#start-btn").disabled = false;
   });
   $("#start-btn").onclick = async () => {
-    STATE = await api("/api/new", { team: chosen, seed: $("#seed").value });
+    STATE = await api("api/new", { team: chosen, seed: $("#seed").value });
     STATE.active = true;
     startGame();
   };
@@ -89,7 +167,7 @@ function go(view) {
 }
 
 async function refreshState() {
-  const s = await api("/api/state");
+  const s = await api("api/state");
   STATE = s;
   renderShell();
 }
@@ -113,7 +191,7 @@ function bindGameRows(root = document) {
 }
 
 async function openBox(idx) {
-  const g = await api(`/api/game/${idx}`);
+  const g = await api(`api/game/${idx}`);
   const table = (team) => `
     <h3>${team}</h3><div class="table-wrap"><table>
       <tr><th class="l">Jogador</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TOV</th><th>FG</th><th>3P</th><th>FT</th></tr>
@@ -150,7 +228,7 @@ function rosterTable(team, { selectable = false, selected = new Set(), actions =
 const VIEWS = {
   async dashboard() {
     const [team, games, standings] = await Promise.all([
-      api(`/api/team/${STATE.user_team.id}`), api("/api/games?limit=8"), api("/api/standings"),
+      api(`api/team/${STATE.user_team.id}`), api("api/games?limit=8"), api("api/standings"),
     ]);
     const s = STATE, r = s.rules;
     const best = [...team.roster].sort((a, b) => b.stats.pts - a.stats.pts)[0];
@@ -175,7 +253,7 @@ const VIEWS = {
   },
 
   async roster() {
-    const team = await api(`/api/team/${STATE.user_team.id}`);
+    const team = await api(`api/team/${STATE.user_team.id}`);
     const starters = new Set(team.roster.filter((p) => p.starter).map((p) => p.id));
     const render = () => {
       $("#view").innerHTML = `
@@ -196,12 +274,12 @@ const VIEWS = {
         else if (starters.size < 5) starters.add(id);
         render();
       }));
-      $("#auto-starters").onclick = async () => { await api("/api/starters", { ids: [] }); toast("Titulares automáticos."); go("roster"); };
-      $("#save-starters").onclick = async () => { await api("/api/starters", { ids: [...starters] }); toast("Titulares salvos!"); go("roster"); };
+      $("#auto-starters").onclick = async () => { await api("api/starters", { ids: [] }); toast("Titulares automáticos."); go("roster"); };
+      $("#save-starters").onclick = async () => { await api("api/starters", { ids: [...starters] }); toast("Titulares salvos!"); go("roster"); };
       $$("[data-release]").forEach((b) => (b.onclick = async () => {
         const p = team.roster.find((x) => x.id === Number(b.dataset.release));
         if (!confirm(`Dispensar ${p.name}?`)) return;
-        const r = await api("/api/release", { id: p.id });
+        const r = await api("api/release", { id: p.id });
         toast(r.message); await refreshState(); go("roster");
       }));
     };
@@ -209,9 +287,9 @@ const VIEWS = {
   },
 
   async games() {
-    const teams = await api("/api/teams");
+    const teams = await api("api/teams");
     const sel = VIEWS.games.team || STATE.user_team.id;
-    const games = await api(`/api/games?team=${sel}&limit=120`);
+    const games = await api(`api/games?team=${sel}&limit=120`);
     $("#view").innerHTML = `
       <div class="card">
         <div class="trade-bar"><h2>Jogos</h2>
@@ -223,14 +301,14 @@ const VIEWS = {
   },
 
   async standings() {
-    const st = await api("/api/standings");
+    const st = await api("api/standings");
     $("#view").innerHTML = `<div class="grid-2">${Object.entries(st).map(([c, teams]) =>
       `<div class="card"><h3>Conferência ${c}</h3>${standingsTable(teams, true)}</div>`).join("")}</div>`;
     $$("tr[data-team]").forEach((tr) => (tr.onclick = () => openTeam(tr.dataset.team)));
   },
 
   async leaders() {
-    const L = await api("/api/leaders");
+    const L = await api("api/leaders");
     const labels = { pts: "Pontos", reb: "Rebotes", ast: "Assistências", stl: "Roubos", blk: "Tocos" };
     $("#view").innerHTML = `<div class="cards">${Object.entries(L).map(([k, ps]) => `
       <div class="card"><h3>${labels[k]} por jogo</h3><table>
@@ -240,7 +318,7 @@ const VIEWS = {
   },
 
   async market() {
-    const [fas, team] = await Promise.all([api("/api/free-agents"), api(`/api/team/${STATE.user_team.id}`)]);
+    const [fas, team] = await Promise.all([api("api/free-agents"), api(`api/team/${STATE.user_team.id}`)]);
     const r = STATE.rules;
     const space = r.cap - team.payroll;
     $("#view").innerHTML = `
@@ -256,15 +334,15 @@ const VIEWS = {
           <td>${money(p.salary)}</td><td>${p.years}</td><td><button class="btn small primary" data-sign="${p.id}">Contratar</button></td></tr>`).join("")}
       </table></div></div>`;
     $$("[data-sign]").forEach((b) => (b.onclick = async () => {
-      const res = await api("/api/sign", { id: Number(b.dataset.sign) });
+      const res = await api("api/sign", { id: Number(b.dataset.sign) });
       toast(res.message); await refreshState(); go("market");
     }));
   },
 
   async trade() {
-    const teams = (await api("/api/teams")).filter((t) => t.id !== STATE.user_team.id);
+    const teams = (await api("api/teams")).filter((t) => t.id !== STATE.user_team.id);
     const other = VIEWS.trade.other || teams[0].id;
-    const [mine, theirs] = await Promise.all([api(`/api/team/${STATE.user_team.id}`), api(`/api/team/${other}`)]);
+    const [mine, theirs] = await Promise.all([api(`api/team/${STATE.user_team.id}`), api(`api/team/${other}`)]);
     const give = new Set(), get = new Set();
     const mini = (team, set, side) => `<div class="table-wrap"><table>
       <tr><th class="l">Jogador</th><th>Pos</th><th>Idade</th><th>OVR</th><th>POT</th><th>Salário</th><th>Anos</th></tr>
@@ -275,7 +353,7 @@ const VIEWS = {
       const sum = (team, set) => team.roster.filter((p) => set.has(p.id)).reduce((a, p) => a + p.salary, 0);
       let evalTxt = "Selecione jogadores dos dois lados.";
       if (give.size && get.size) {
-        const ev = await api("/api/trade/evaluate", { give: [...give], get: [...get] });
+        const ev = await api("api/trade/evaluate", { give: [...give], get: [...get] });
         evalTxt = ev.likely ? "✅ Proposta parece interessante para eles." : "❌ Provavelmente vão recusar — ofereça mais valor.";
       }
       $("#view").innerHTML = `
@@ -296,7 +374,7 @@ const VIEWS = {
         render();
       }));
       $("#propose").onclick = async () => {
-        const res = await api("/api/trade", { other, give: [...give], get: [...get] });
+        const res = await api("api/trade", { other, give: [...give], get: [...get] });
         toast(res.message);
         if (res.ok) { await refreshState(); go("trade"); }
       };
@@ -305,7 +383,7 @@ const VIEWS = {
   },
 
   async playoffs() {
-    const rounds = await api("/api/playoffs");
+    const rounds = await api("api/playoffs");
     if (!rounds.length) {
       $("#view").innerHTML = `<div class="card"><h2>Playoffs</h2><p class="muted">Os playoffs começam depois do dia ${STATE.days}. Os 8 melhores de cada conferência se classificam.</p></div>`;
       return;
@@ -332,7 +410,7 @@ function standingsTable(teams, full = false) {
 }
 
 async function openTeam(id) {
-  const team = await api(`/api/team/${id}`);
+  const team = await api(`api/team/${id}`);
   $("#modal-body").innerHTML = `<h2>${esc(team.full_name)} <span class="muted">${team.wins}-${team.losses} · Força ${team.rating} · ${money(team.payroll)}</span></h2>${rosterTable(team)}`;
   $("#modal").classList.remove("hidden");
 }
@@ -345,8 +423,11 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#modal"
 
 $$("[data-sim]").forEach((b) => (b.onclick = async () => {
   $$("[data-sim]").forEach((x) => (x.disabled = true));
+  if (b.dataset.sim === "phase") {
+    loading(STATE.phase === "playoffs" ? "Simulando os playoffs…" : "Simulando o resto da temporada… isso pode levar alguns segundos.");
+  }
   try {
-    const res = await api("/api/sim", { mode: b.dataset.sim });
+    const res = await api("api/sim", { mode: b.dataset.sim });
     STATE = { active: true, ...res.state };
     renderShell();
     const w = res.games.filter((g) => g.winner === STATE.user_team.id).length;
@@ -356,11 +437,12 @@ $$("[data-sim]").forEach((b) => (b.onclick = async () => {
       go("playoffs");
     } else go(currentView);
   } catch (e) { toast(e.message); }
+  loading(false);
   $$("[data-sim]").forEach((x) => (x.disabled = false));
 }));
 
 $("#advance-btn").onclick = async () => {
-  const res = await api("/api/advance", {});
+  const res = await api("api/advance", {});
   STATE = { active: true, ...res.state };
   renderShell();
   go("dashboard");
@@ -373,6 +455,13 @@ $("#advance-btn").onclick = async () => {
 $("#new-game-btn").onclick = () => { if (confirm("Começar um novo jogo? O atual será substituído.")) showSetup(); };
 
 (async function init() {
-  STATE = await api("/api/state");
-  if (STATE.active) startGame(); else showSetup();
+  try {
+    backend = await detectBackend();
+    if (backend === "browser") await bootPython();
+    STATE = await api("api/state");
+    loading(false);
+    if (STATE.active) startGame(); else showSetup();
+  } catch (e) {
+    loading("Erro ao iniciar: " + e.message);
+  }
 })();
