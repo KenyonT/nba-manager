@@ -1,0 +1,105 @@
+"""Modelos de domínio: jogadores, times e contratos."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List
+
+POSITIONS = ("PG", "SG", "SF", "PF", "C")
+
+RATING_KEYS = (
+    "three",       # arremesso de 3
+    "mid",         # meia distância
+    "inside",      # finalização no garrafão
+    "passing",     # passe / criação
+    "rebounding",  # rebote
+    "defense",     # defesa
+    "athleticism", # físico / velocidade
+)
+
+
+@dataclass
+class Contract:
+    salary: float  # milhões de US$ por temporada
+    years: int
+
+
+@dataclass
+class Player:
+    id: int
+    name: str
+    position: str
+    age: int
+    ratings: Dict[str, int]
+    potential: int
+    contract: Contract
+    team_id: str | None = None
+    injured_games: int = 0
+    season_stats: Dict[str, float] = field(default_factory=lambda: {
+        "gp": 0, "min": 0, "pts": 0, "reb": 0, "ast": 0, "stl": 0, "blk": 0,
+        "fgm": 0, "fga": 0, "tpm": 0, "tpa": 0, "ftm": 0, "fta": 0, "tov": 0,
+    })
+
+    @property
+    def overall(self) -> int:
+        weights = {
+            "PG": dict(three=1.2, mid=1.0, inside=0.7, passing=1.6, rebounding=0.4, defense=1.0, athleticism=1.1),
+            "SG": dict(three=1.5, mid=1.2, inside=0.8, passing=0.9, rebounding=0.5, defense=1.0, athleticism=1.1),
+            "SF": dict(three=1.1, mid=1.0, inside=1.0, passing=0.8, rebounding=0.8, defense=1.2, athleticism=1.1),
+            "PF": dict(three=0.7, mid=0.9, inside=1.3, passing=0.6, rebounding=1.3, defense=1.1, athleticism=1.0),
+            "C":  dict(three=0.4, mid=0.6, inside=1.6, passing=0.5, rebounding=1.6, defense=1.3, athleticism=0.9),
+        }[self.position]
+        total = sum(self.ratings[k] * w for k, w in weights.items())
+        return round(total / sum(weights.values()))
+
+    def per_game(self, key: str) -> float:
+        gp = self.season_stats["gp"]
+        return self.season_stats[key] / gp if gp else 0.0
+
+    def reset_stats(self) -> None:
+        for k in self.season_stats:
+            self.season_stats[k] = 0
+
+
+@dataclass
+class Team:
+    id: str          # sigla, ex.: "BOS"
+    city: str
+    name: str
+    conference: str  # "Leste" / "Oeste"
+    division: str
+    roster: List[Player] = field(default_factory=list)
+    wins: int = 0
+    losses: int = 0
+    starters: List[int] = field(default_factory=list)  # ids dos titulares
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.city} {self.name}"
+
+    @property
+    def payroll(self) -> float:
+        return round(sum(p.contract.salary for p in self.roster), 1)
+
+    @property
+    def win_pct(self) -> float:
+        g = self.wins + self.losses
+        return self.wins / g if g else 0.0
+
+    def available(self) -> List[Player]:
+        return [p for p in self.roster if p.injured_games == 0]
+
+    def rotation(self, size: int = 10) -> List[Player]:
+        """Titulares definidos pelo usuário primeiro, depois os melhores disponíveis."""
+        avail = self.available()
+        by_id = {p.id: p for p in avail}
+        starters = [by_id[i] for i in self.starters if i in by_id][:5]
+        rest = sorted((p for p in avail if p not in starters), key=lambda p: p.overall, reverse=True)
+        return (starters + rest)[:size]
+
+    @property
+    def rating(self) -> float:
+        rot = self.rotation(8)
+        if not rot:
+            return 0.0
+        weights = [1.0] * 5 + [0.6] * 3
+        return sum(p.overall * w for p, w in zip(rot, weights)) / sum(weights[: len(rot)])

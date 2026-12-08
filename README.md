@@ -1,0 +1,62 @@
+# 🏀 NBA Manager
+
+Simulador de gerência (GM) de basquete no estilo NBA, feito em Python puro, jogado no terminal.
+Você assume uma das 30 franquias e cuida do elenco, dos titulares, das contratações, das trocas
+e do draft, temporada após temporada.
+
+> Os jogadores são gerados proceduralmente; só as franquias seguem a estrutura da liga.
+
+## Como jogar
+
+```bash
+python3 -m nba_manager                 # nova liga, escolhe o time
+python3 -m nba_manager --team BOS      # já começa com o Boston
+python3 -m nba_manager --seed 42       # liga reproduzível
+python3 -m nba_manager --load save.pkl # continua um jogo salvo
+```
+
+Ou instale como comando: `pip install -e .` e rode `nba-manager`.
+
+## Funcionalidades
+
+- **30 franquias** em 2 conferências e 6 divisões, com elencos de 13 a 15 jogadores.
+- **Jogadores** com 7 atributos (3PT, meia distância, garrafão, passe, rebote, defesa, físico),
+  overall por posição, potencial, idade e contrato.
+- **Motor de jogo posse a posse**: escolha de arremesso pelos atributos, defesa adversária,
+  turnovers, roubos, tocos, faltas e lances livres, rebotes ofensivos, assistências,
+  mando de quadra e prorrogação. Gera box score completo.
+- **Temporada de 82 jogos**, classificação por conferência, líderes estatísticos e lesões.
+- **Playoffs**: top 8 de cada conferência, séries melhor de 7 (2-2-1-1-1).
+- **Mercado**: agentes livres, dispensas, trocas com IA que avalia valor e salário
+  (teto salarial e luxury tax).
+- **Offseason**: evolução e declínio por idade, aposentadorias, fim de contratos e renovações,
+  draft de 2 rodadas na ordem inversa da classificação.
+- **Save/load** do jogo.
+
+## Estrutura
+
+```
+nba_manager/
+  models.py     # Player, Team, Contract
+  data.py       # franquias, nomes, regras salariais
+  generator.py  # geração de liga, agentes livres e classes de draft
+  engine.py     # simulação de partidas
+  league.py     # calendário, classificação, playoffs, mercado, offseason
+  cli.py        # interface de terminal
+tests/          # pytest
+```
+
+## Testes
+
+```bash
+pip install pytest
+python3 -m pytest
+```
+
+## Ideias para próximas versões
+
+- Play-in, escolhas de draft negociáveis e scouting
+- Táticas (ritmo, foco em 3 pontos, defesa em zona) e minutos manuais
+- Química, moral e negociação de contratos
+- Prêmios (MVP, Calouro do Ano) e histórico de temporadas
+- Interface web
